@@ -1,15 +1,12 @@
-**NeoForge para macOS 1.0.33 (beta).** El mismo número que en itch.io, en PC, Mac, Linux y Android.
+**NeoForge para macOS 1.0.42 (beta).** El mismo número que en itch.io, en PC, Mac, Linux y Android.
 
 Novedades:
-- **Sonidos nuevos** (opcionales, en Ajustes → Sonido): lanzar, girar, bloquear, exiliar, ganar y perder vida, la entrada de tu comandante, abrir sobres, ganar y perder… con varias versiones que se alternan.
-- **Ordenar el menú y esconder casillas** (el Tutorial, por ejemplo).
-- **La mesa:** el orden de turnos y quién tiene la prioridad; ver qué le hacen otras cartas a una carta (Collector Ouphe, Arrest, provocar); «Ver el texto» trae la otra cara; Espacio cierra el aviso de cartas reveladas; tu comandante que va a la mano o a la biblioteca pregunta en grande.
-- **En red y por equipos:** ves la mano de tu aliado, el invitado ya puede elegir qué hechizo contrarrestar, y no se le queda puesta una pregunta ya contestada.
-- **Quest:** sobres del Mystery Booster Commander, comprar todas las sueltas de golpe (o con doble clic e Intro), y el torneo pasa a llamarse «Campeonato».
-- **Enciclopedia:** las fichas, y se desplaza en vez de ir por páginas.
-- **Ajustes:** un buscador; ordenar la mano con las tierras primero.
-- **Ascenso:** los comandantes con Background ya no salen con cartas de otros colores.
-- **Forge al día:** Star Trek (TRK) y arreglos de reglas.
+- **Equipos y al mejor de 5:** 2 contra 2 o 1 contra 3 como en Forge, y «Al mejor de 5» junto a 1 y 3.
+- **Aventura en Commander:** «Otros tres» comandantes, o «Elegir el mío» de cualquier color, también multicolor.
+- **Ascenso:** filtro «Tuned deck» con los comandantes que traen un mazo montado, y los demás salen con su tribu.
+- **«Actualizar desde el enlace»** en la pantalla de mazos, sin abrir el editor.
+- **Votaciones con su carta** encima de las opciones.
+- **Portada de los mazos sin comandante:** la carta de mayor coste, no una tierra básica.
 
 Descarga el `.dmg` de tu Mac:
 

@@ -1121,15 +1121,50 @@ final class NeoAppDebug {
      */
     void mockCardName() {
         final long t0 = System.nanoTime();
-        final List<String> names = forge.model.FModel.getMagicDb().getCommonCards().streamAllFaces()
+        // -Dneo.choice.types=true: los ~300 tipos de criatura, como los pide
+        // Leyline of Transformation (alfabeticos: un mazo sin ninguno de ellos).
+        final boolean types = Boolean.getBoolean("neo.choice.types");
+        final List<String> names = types
+                ? forge.card.CardType.getAllCreatureTypes().stream().sorted()
+                        .collect(java.util.stream.Collectors.toList())
+                : forge.model.FModel.getMagicDb().getCommonCards().streamAllFaces()
                 .map(forge.card.ICardFace::getName).distinct().sorted()
                 .collect(java.util.stream.Collectors.toList());
         final forge.neo.ui.ChoiceDialog<String> dialog = new forge.neo.ui.ChoiceDialog<>(
-                "Choose a card name", names, 1, 1, null, 132,
+                types ? "Choose a creature type" : "Choose a card name", names, 1, 1, null, 132,
                 picked -> System.out.println("[card-name] elegido: " + picked));
         app.table.getOverlay().show(dialog);
         System.out.printf(java.util.Locale.ROOT, "[card-name] %d nombres, dialogo en %d ms%n",
                 names.size(), (System.nanoTime() - t0) / 1_000_000);
+        // -Dneo.choice.more=N: pulsa N veces "Mostrar mas" y baja al final de la
+        // lista; dice cuantas opciones hay pintadas (la paginacion).
+        final int more = Integer.getInteger("neo.choice.more", 0);
+        if (more > 0) {
+            final javafx.animation.PauseTransition wait =
+                    new javafx.animation.PauseTransition(javafx.util.Duration.millis(800));
+            wait.setOnFinished(e -> {
+                for (int k = 0; k < more; k++) {
+                    for (final javafx.scene.Node n : dialog.lookupAll(".btn-secondary")) {
+                        if (n instanceof javafx.scene.control.Button b
+                                && b.getText().equals(forge.neo.NeoText.get("choice.search.showMore",
+                                        Math.min(120, names.size() - 120 * (k + 1)), names.size() - 120 * (k + 1)))) {
+                            b.fire();
+                            break;
+                        }
+                    }
+                }
+                final javafx.scene.Node sp = dialog.lookup(".scroll-pane");
+                if (sp instanceof javafx.scene.control.ScrollPane s) {
+                    s.setVvalue(1);
+                }
+                int shownNow = 0;
+                for (final javafx.scene.Node n : dialog.lookupAll(".button")) {
+                    shownNow++;
+                }
+                System.out.println("[card-name] botones en el dialogo tras " + more + " paginas: " + shownNow);
+            });
+            wait.play();
+        }
         final String q = System.getProperty("neo.choice.search");
         if (q != null) {
             final javafx.scene.Node f = dialog.lookup("#choice-search");
@@ -1155,14 +1190,39 @@ final class NeoAppDebug {
         final CardView other = new CardView(9102, t, "Otra carta");
         final forge.game.player.PlayerView me = new forge.game.player.PlayerView(9100, t);
         me.set(forge.trackable.TrackableProperty.LobbyPlayerName, "Ana");
+        // -Dneo.bigcard.cards=N: un cementerio de N cartas, para probar la carta
+        // grande en todas las posiciones de la ventana.
+        final List<CardView> grave = new ArrayList<>(List.of(pickable, other));
+        for (int i = 3; i <= Integer.getInteger("neo.bigcard.cards", 2); i++) {
+            grave.add(new CardView(9100 + i, t, "Carta " + i));
+        }
         me.set(forge.trackable.TrackableProperty.Graveyard,
-                new forge.trackable.TrackableCollection<>(List.of(pickable, other)));
+                new forge.trackable.TrackableCollection<>(grave));
 
         app.table.setSelectable(c -> c != null && c.getId() == 9101);
         app.table.setOnCardClicked(c ->
                 System.out.println("[zone-pick] clicada: " + (c == null ? "?" : c.getName())));
         app.table.setPrompt("Maqueta: elige una criatura de tu cementerio (--mock-zone-pick)");
         app.table.showZone(me, forge.game.zone.ZoneType.Graveyard);
+        // -Dneo.bigHoverCard=true -Dneo.bigcard.popout=true: la carta grande
+        // sobre una carta del cementerio abierto (Discord, 25-10-2026).
+        if (Boolean.getBoolean("neo.bigcard.popout")) {
+            final javafx.animation.PauseTransition p = new javafx.animation.PauseTransition(
+                    javafx.util.Duration.millis(1500));
+            p.setOnFinished(e -> {
+                System.out.println("[grande] en el cementerio abierto: " + app.table.popOutHoverForTest());
+                // Y cerrar la ventana con el raton encima: se tiene que ir.
+                if (Boolean.getBoolean("neo.bigcard.close")) {
+                    app.table.closePopOutForTest();
+                    final javafx.animation.PauseTransition q = new javafx.animation.PauseTransition(
+                            javafx.util.Duration.millis(400));
+                    q.setOnFinished(f -> System.out.println("[grande] tras cerrar la ventana, sigue a la vista: "
+                            + app.table.bigCardShownForTest()));
+                    q.play();
+                }
+            });
+            p.play();
+        }
     }
 
     /** Tierras (o permanentes que no son ni tierra ni criatura) del mazo. */
@@ -2088,6 +2148,8 @@ final class NeoAppDebug {
             }
             // Las de la maqueta no llevan la marca de comandante: ya son solo esos.
             bar.setCommanders(zone, true);
+            bar.setCommanderNames(i < commanders.length
+                    ? java.util.Arrays.asList(commanders[i]) : List.of("Edgar Markov"));
             if (i == 1) {
                 final com.google.common.collect.Multiset<forge.game.card.CounterType> ctrs =
                         com.google.common.collect.HashMultiset.create();
@@ -2100,6 +2162,7 @@ final class NeoAppDebug {
 
         view.setSelfBoard(boards.get(opponents), everywhere);
         view.getSelfBar().setPlayerName(deck.getName());
+        view.getSelfBar().setCommanderNames(List.of("Meria, Scholar of Antiquity"));
         // El desglose de dano de comandante, que en una partida de verdad no se
         // puede provocar a voluntad: hacen falta tres comandantes distintos
         // conectandote. Es LO que hay que poder mirar — que 10+7+4 no se suman

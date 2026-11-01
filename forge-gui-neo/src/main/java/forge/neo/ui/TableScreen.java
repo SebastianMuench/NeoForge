@@ -521,6 +521,18 @@ public class TableScreen extends Pane {
                         zoomOverlay.isShowing() || menuOverlay.isShowing();
         zoomOverlay.visibleProperty().addListener(watchPause);
         menuOverlay.visibleProperty().addListener(watchPause);
+        // La carta grande tambien en lo que se abre encima (Discord, 25-10-2026:
+        // "activated also when there are pop outs, e.g. when looking at the
+        // graveyard or when scrying"): las cartas de los dialogos y de las
+        // zonas no pasan por hovered(), asi que se mira aqui, en sus dos capas.
+        final javafx.event.EventHandler<MouseEvent> popOutHover = e -> {
+            final CardNode n = cardNodeAt(e.getTarget(), (Node) e.getSource());
+            if (n != null) {
+                showBigCard(n);
+            }
+        };
+        overlay.addEventFilter(MouseEvent.MOUSE_ENTERED_TARGET, popOutHover);
+        menuOverlay.addEventFilter(MouseEvent.MOUSE_ENTERED_TARGET, popOutHover);
         // Los dialogos de la partida se pueden apartar para mirar la mesa: lo
         // que eliges con un tutor depende de lo que hay en ella. Ver Overlay.
         overlay.setPeekable(forge.neo.NeoText.get("overlay.peek"),
@@ -666,12 +678,25 @@ public class TableScreen extends Pane {
             setFolded(wantFold);
         }
         slimBars = forge.neo.NeoSettings.getBool(forge.neo.NeoSettings.SLIM_BARS, false);
+        barBesideHand = !folded && (Boolean.getBoolean("neo.table.barBesideHand")
+                || forge.neo.NeoSettings.getBool(forge.neo.NeoSettings.SELF_BAR_BESIDE_HAND, false));
+        // La ficha es la barra en su forma compacta, la de los rivales en fila:
+        // vida junto al nombre y el resto apilado debajo, sin perder un dato.
+        selfBar.setCompact(barBesideHand);
         selfBar.setSlim(slimBars);
         opponentBar.setSlim(slimBars);
         for (final PlayerBar b : oppBars) {
             b.setSlim(slimBars);
         }
     }
+
+    /**
+     * Tu barra en una ficha a la izquierda de la mano, en vez de en su franja
+     * a todo el ancho (ajuste {@code SELF_BAR_BESIDE_HAND}, Discord 28-10-2026).
+     * La mesa se queda la franja; la mano empieza despues de la ficha. Con la
+     * columna plegada no: esa franja lleva los botones.
+     */
+    private boolean barBesideHand;
 
     @Override
     protected void layoutChildren() {
@@ -804,8 +829,19 @@ public class TableScreen extends Pane {
         for (final PlayerBar b : oppBars) {
             oppBarH = Math.max(oppBarH, b.prefHeight(seatW));
         }
-        final double selfBarH = Math.max(selfBar.prefHeight(contentW), abH);
+        // Junto a la mano: la ficha va despues de la columna de botones de la
+        // esquina (registro, turno, pausa...), que es de donde empieza la mano.
+        final double cardX = PAD + mbW + PAD;
+        // Lo que pide su contenido (crece con la escala de la letra), con un
+        // techo: lo que se lleva la ficha se le quita a la mano.
+        final double cardW = barBesideHand
+                ? Math.min(contentW * 0.36, Math.max(UiScale.px(300), selfBar.prefWidth(-1) + 4))
+                : 0;
+        final double cardH = barBesideHand ? selfBar.prefHeight(cardW) : 0;
+        final double selfBarH = barBesideHand ? 0 : Math.max(selfBar.prefHeight(contentW), abH);
         double handH = Math.min(hand.prefHeight(contentW), h * 0.205);
+        // La ficha cabe entera en la fila de la mano: si es mas alta, la fila crece.
+        handH = Math.max(handH, cardH);
 
         // Si la ventana es baja, la mano cede altura antes que los campos:
         // es mejor ver la mesa entera con la mano un poco recortada que al
@@ -905,7 +941,9 @@ public class TableScreen extends Pane {
             notices.resizeRelocate(contentW - PAD - nw, boardTop + PAD, nw, nh);
         }
 
-        selfBar.resizeRelocate(0, y, contentW, selfBarH);
+        if (!barBesideHand) {
+            selfBar.resizeRelocate(0, y, contentW, selfBarH);
+        }
         if (folded) {
             actionBar.resizeRelocate(w - abW - PAD, y + (selfBarH - abH) / 2, abW, abH);
             final double chipH = stackChip.prefHeight(chipW);
@@ -932,7 +970,15 @@ public class TableScreen extends Pane {
         // media mesa. Reportado jugando: once efectos identicos y la mano
         // fuera de la pantalla.
         final double cmdW = Math.min(contentW * 0.34, commandZone.preferredWidth() + 16);
-        hand.resizeRelocate(0, y, Math.max(120, contentW - cmdW), handArea);
+        if (barBesideHand) {
+            // La ficha, pegada abajo como la mano, y la mano a su derecha.
+            final double cy = y + Math.max(0, handArea - cardH - PAD);
+            selfBar.resizeRelocate(cardX, cy, cardW, Math.min(cardH, handArea));
+            final double handX = cardX + cardW + PAD;
+            hand.resizeRelocate(handX, y, Math.max(120, contentW - cmdW - handX), handArea);
+        } else {
+            hand.resizeRelocate(0, y, Math.max(120, contentW - cmdW), handArea);
+        }
         commandZone.resizeRelocate(contentW - cmdW, y, cmdW, handArea);
 
         // El cerco va el ULTIMO: se calcula sobre las posiciones que se acaban
@@ -1500,7 +1546,16 @@ public class TableScreen extends Pane {
      */
     public void setHand(final List<CardView> cards) {
         lastHand = cards == null ? List.of() : List.copyOf(cards);
-        final List<CardView> order = forge.neo.NeoSettings.orderHand() ? orderedHand(lastHand) : lastHand;
+        final List<CardView> sorted = forge.neo.NeoSettings.orderHand() ? orderedHand(lastHand) : lastHand;
+        // Y detras, desvaido, lo que se puede lanzar desde el cementerio o el
+        // exilio (ver setHandOutside). Sin ordenar: va siempre al final.
+        final List<CardView> order;
+        if (handOutside.isEmpty()) {
+            order = sorted;
+        } else {
+            order = new java.util.ArrayList<>(sorted);
+            order.addAll(handOutside);
+        }
         // Las mismas cartas en el mismo orden: solo se repintan, sin tocar el
         // abanico.
         if (sameHand(order)) {
@@ -1552,6 +1607,77 @@ public class TableScreen extends Pane {
         } else {
             n.setCard(cv);
         }
+        n.setOrigin(originLabel(cv));
+    }
+
+    /** "Cementerio" o "Exilio" para una carta que no es de la mano; null si lo es. */
+    private static String originLabel(final CardView cv) {
+        final forge.game.zone.ZoneType z = cv == null ? null : cv.getZone();
+        if (z == null || z == forge.game.zone.ZoneType.Hand) {
+            return null;
+        }
+        return NeoText.get(z == forge.game.zone.ZoneType.Graveyard ? "hand.from.graveyard"
+                : z == forge.game.zone.ZoneType.Exile ? "hand.from.exile" : "hand.from.other");
+    }
+
+    /** Lo que se ensenya en la mano sin estar en ella. Ver {@link #setHandOutside}. */
+    private List<CardView> handOutside = List.of();
+
+    /**
+     * <b>Lo que puedes lanzar desde el cementerio o el exilio, en la mano</b>
+     * (Discord, 29-10-2026). Una copia desvaida al final del abanico, con su
+     * zona debajo: el flashback o la carta exiliada "que puedes jugar este
+     * turno" se olvidan en su pila, y la mano es donde se buscan. La carta es
+     * la de verdad, asi que clicarla o arrastrarla a la mesa la lanza por el
+     * mismo {@code selectCard} que desde el visor de la zona. Lo calcula
+     * {@code TableBinder.castableOutsideForHand}; el ajuste lo apaga.
+     */
+    /**
+     * El rotulo "el coste depende de lo que elijas" en la carta {@code cardId} de
+     * la mano, y en ninguna otra; -1 lo quita (ver {@code TapPreview.Kind}).
+     */
+    public void setHandCostHint(final int cardId) {
+        final String text = forge.neo.NeoText.get("hand.costDepends");
+        for (final CardNode n : extraNodes) {
+            n.setCostHint(n.getCard() != null && n.getCard().getId() == cardId ? text : null);
+        }
+    }
+
+    public void setHandOutside(final List<CardView> cards) {
+        final List<CardView> now = cards == null ? List.of() : List.copyOf(cards);
+        if (sameIds(now, handOutside)) {
+            handOutside = now;
+            return;
+        }
+        handOutside = now;
+        setHand(lastHand);
+    }
+
+    private static boolean sameIds(final List<CardView> a, final List<CardView> b) {
+        if (a.size() != b.size()) {
+            return false;
+        }
+        for (int i = 0; i < a.size(); i++) {
+            if (a.get(i).getId() != b.get(i).getId()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Solo pruebas: como si el raton entrara en la carta de la mano con ese nombre. */
+    public boolean hoverHandForTest(final String name) {
+        for (final CardNode n : extraNodes) {
+            if (n.getCard() != null && n.getCard().getCurrentState() != null
+                    && name.equals(n.getCard().getCurrentState().getName())) {
+                hovered(n);
+                if (onHandHover != null) {
+                    onHandHover.accept(n.getCard());
+                }
+                return true;
+            }
+        }
+        return false;
     }
 
     private CardNode newHandNode() {
@@ -1559,6 +1685,9 @@ public class TableScreen extends Pane {
         n.hoverProperty().addListener((o, was, is) -> {
             if (is) {
                 hovered(n);
+            }
+            if (onHandHover != null) {
+                onHandHover.accept(is ? n.getCard() : null);
             }
         });
         n.setOnMouseClicked(e -> {
@@ -1799,6 +1928,105 @@ public class TableScreen extends Pane {
         hovered(n);
     }
 
+    /**
+     * Solo pruebas ({@code -Dneo.bigcard.popout}): la carta grande sobre la
+     * primera carta de lo que haya abierto encima. Dice si ha salido.
+     */
+    public String popOutHoverForTest() {
+        final java.util.List<CardNode> nodes = new java.util.ArrayList<>();
+        final Node layer = menuOverlay.isShowing() ? menuOverlay : overlay;
+        CardZoom.collectCardNodes(layer, nodes);
+        return bigCardSweep(nodes, layer);
+    }
+
+    /**
+     * Solo pruebas ({@code -Dneo.bigcard.stack}): la carta grande por cada fila
+     * del stack, por el mismo manejador que el raton. Dice cuantas salen y si
+     * alguna tapa la columna (tiene que ir siempre a su izquierda).
+     */
+    public String stackHoverForTest() {
+        int shown = 0;
+        int bad = 0;
+        for (final Region row : stackRows.values()) {
+            if (row.getOnMouseEntered() == null || row.getScene() == null) {
+                continue;
+            }
+            row.getOnMouseEntered().handle(null);
+            if (!bigCard.isVisible()) {
+                continue;
+            }
+            shown++;
+            if (bigCard.getBoundsInParent().getMaxX() > getWidth() - sideWidthNow()) {
+                bad++;
+            }
+        }
+        return stackRows.size() + " filas, " + shown + " con carta grande, " + bad + " tapando la columna";
+    }
+
+    /** Solo pruebas ({@code -Dneo.bigcard.table}): lo mismo con todas las cartas de la mesa. */
+    public String tableHoverForTest() {
+        final java.util.List<CardNode> all = new java.util.ArrayList<>();
+        CardZoom.collectCardNodes(this, all);
+        final java.util.List<CardNode> nodes = new java.util.ArrayList<>();
+        for (final CardNode n : all) {
+            if (!isInside(n, overlay) && !isInside(n, menuOverlay) && !isInside(n, zoomOverlay)
+                    && n.isVisible() && n.getScene() != null) {
+                nodes.add(n);
+            }
+        }
+        return bigCardSweep(nodes, null);
+    }
+
+    /**
+     * Pasa la carta grande por cada carta y cuenta: que salga, que no toque la
+     * carta que se mira (ya crecida), que quepa en la ventana y que vaya en su
+     * capa (encima de la ventana que la contiene; en la mesa, debajo de los
+     * dialogos).
+     */
+    private String bigCardSweep(final java.util.List<CardNode> nodes, final Node layer) {
+        int shown = 0;
+        int hidden = 0;
+        int bad = 0;
+        final double grown = Math.max(1.0, forge.neo.NeoSettings.hoverZoom());
+        for (final CardNode n : nodes) {
+            if (n == bigCard || n.getCard() == null) {
+                continue;
+            }
+            showBigCard(n);
+            if (!bigCard.isVisible()) {
+                hidden++;
+                continue;
+            }
+            shown++;
+            final javafx.geometry.Bounds c = sceneToLocal(n.localToScene(n.getBoundsInLocal()));
+            final double half = c.getWidth() / 2 * grown;
+            final javafx.geometry.Bounds g = bigCard.getBoundsInParent();
+            final boolean touches = g.getMinX() < c.getCenterX() + half && g.getMaxX() > c.getCenterX() - half;
+            final boolean outside = g.getMinX() < 0 || g.getMaxX() > getWidth()
+                    || g.getMinY() < 0 || g.getMaxY() > getHeight();
+            final boolean below = layer != null
+                    ? getChildren().indexOf(bigCard) != getChildren().indexOf(layer) + 1
+                    : getChildren().indexOf(bigCard) > getChildren().indexOf(overlay);
+            if (touches || outside || below) {
+                bad++;
+                System.out.printf(java.util.Locale.ROOT, "[grande] MAL en %s: tapa=%s fuera=%s debajo=%s carta=%.0f-%.0f grande=%.0f-%.0f%n",
+                        n.getCard().getName(), touches, outside, below, c.getCenterX() - half, c.getCenterX() + half,
+                        g.getMinX(), g.getMaxX());
+            }
+        }
+        return shown + " con carta grande, " + hidden + " sin sitio, " + bad + " mal";
+    }
+
+    /** Solo pruebas: cierra lo que haya abierto encima. */
+    public void closePopOutForTest() {
+        menuOverlay.hide();
+    }
+
+    /** Solo pruebas: si la carta grande esta a la vista. */
+    public boolean bigCardShownForTest() {
+        return bigCard.isVisible();
+    }
+
     private void hovered(final CardNode n) {
         applyDetailSetting();
         detail.show(n.getCard());
@@ -1815,7 +2043,7 @@ public class TableScreen extends Pane {
     /** La carta grande: no se toca (el raton la atraviesa) y va por encima de la mesa. */
     private final CardNode bigCard = new CardNode(300);
     /** Sobre cual esta el raton, para saber cuando se va. */
-    private CardNode bigCardOf;
+    private Node bigCardOf;
     /** Esconderla un pelin despues de salir: pasar de una carta a la de al lado no parpadea. */
     private final javafx.animation.PauseTransition bigCardHide =
             new javafx.animation.PauseTransition(javafx.util.Duration.millis(120));
@@ -1842,7 +2070,18 @@ public class TableScreen extends Pane {
      * salir de la carta. El raton la atraviesa: la mesa se sigue clicando.
      */
     private void showBigCard(final CardNode n) {
-        if (!forge.neo.NeoSettings.bigHoverCard() || n == null || n.getCard() == null
+        showBigCard(n, n == null ? null : n.getCard());
+    }
+
+    /**
+     * Lo mismo con cualquier nodo de ancla: una fila del stack ensenya la carta
+     * de quien la puso (Discord, 27-10-2026: <i>"If you mouse over a card on the
+     * stack can you blow it up big like other cards"</i>). Su miniatura es
+     * transparente al raton a proposito (ver stackCardArt), asi que el raton lo
+     * mira la fila.
+     */
+    private void showBigCard(final Node n, final CardView card) {
+        if (!forge.neo.NeoSettings.bigHoverCard() || n == null || card == null
                 || zoomOverlay.isShowing()) {
             return;
         }
@@ -1862,27 +2101,114 @@ public class TableScreen extends Pane {
                     }
                 }
             });
+            // Un dialogo que se cierra con el raton encima de su carta: el nodo
+            // se va de la escena sin que su hover pase a false, y la carta
+            // grande se quedaria puesta.
+            n.sceneProperty().addListener(new javafx.beans.value.ChangeListener<javafx.scene.Scene>() {
+                @Override
+                public void changed(final javafx.beans.value.ObservableValue<? extends javafx.scene.Scene> o,
+                                    final javafx.scene.Scene was, final javafx.scene.Scene is) {
+                    if (is == null) {
+                        o.removeListener(this);
+                        if (bigCardOf == n) {
+                            bigCardOf = null;
+                            bigCardHide.playFromStart();
+                        }
+                    }
+                }
+            });
         }
         // Del tamanyo del panel de imagen de Forge: el 62% del alto de la mesa,
         // sin pasar de 720 px (en 4K seria un cartel).
-        final double h = Math.min(getHeight() * 0.62, UiScale.px(720));
-        final double w = h / CardNode.ASPECT;
-        bigCard.setCardWidth(w);
-        bigCard.setCard(n.getCard());
-        final javafx.geometry.Bounds b = sceneToLocal(n.localToScene(n.getBoundsInLocal()));
-        final double margin = UiScale.px(24);
-        final boolean cardOnLeft = b != null && b.getCenterX() < getWidth() / 2;
+        final double[] spot = bigCardSpot(n);
+        if (spot == null) {
+            // No cabe a un tamanyo que se lea sin tapar la carta que se mira:
+            // mejor nada que taparla.
+            bigCardOf = null;
+            bigCard.setVisible(false);
+            return;
+        }
+        bigCard.setCardWidth(spot[2]);
+        bigCard.setCard(card);
         // resizeRelocate y no relocate: va fuera del layout (setManaged false),
         // asi que nadie mas le da su tamanyo y se quedaba con el del arranque.
-        bigCard.resizeRelocate(cardOnLeft ? getWidth() - w - margin - sideWidthNow() : margin,
-                Math.max(margin, (getHeight() - h) / 2), w, h);
-        if (!getChildren().contains(bigCard)) {
-            // Debajo de los dialogos y de la carta ampliada: lo que el motor
-            // pregunta manda sobre cualquier cartel nuestro (principio 4).
-            final int at = getChildren().indexOf(overlay);
+        bigCard.resizeRelocate(spot[0], spot[1], spot[2], spot[3]);
+        // Una carta de la mesa: debajo de los dialogos, porque lo que el motor
+        // pregunta manda sobre cualquier cartel nuestro (principio 4). Una
+        // carta de un dialogo o de una zona abierta: ENCIMA de su capa, o no
+        // se veria. Justo encima de la capa que la contiene, sin suponer el
+        // orden de las demas.
+        final Node layer = isInside(n, menuOverlay) ? menuOverlay : isInside(n, overlay) ? overlay : null;
+        final int now = getChildren().indexOf(bigCard);
+        final boolean placed = layer != null
+                ? now >= 0 && now == getChildren().indexOf(layer) + 1
+                : now >= 0 && now < getChildren().indexOf(overlay);
+        if (!placed) {
+            getChildren().remove(bigCard);
+            final int at = layer != null ? getChildren().indexOf(layer) + 1 : getChildren().indexOf(overlay);
             getChildren().add(at < 0 ? getChildren().size() : at, bigCard);
         }
         bigCard.setVisible(true);
+    }
+
+    /**
+     * Donde va la carta grande para no tapar NUNCA la que se mira:
+     * {@code {x, y, ancho, alto}}, o null si no cabe a un tamanyo legible.
+     *
+     * <p>Del tamanyo del panel de imagen de Forge (el 62 % del alto, sin pasar
+     * de 720 px), en el lado contrario al de la carta. Pero la carta que se
+     * mira puede estar cerca del centro y, en una ventana, ser ancha — y
+     * ademas crece al pasar el raton ({@code NeoSettings.hoverZoom}, hasta el
+     * 150 %), asi que se cuenta YA crecida. Si no cabe en su lado, el otro; si
+     * en ninguno, se encoge al hueco mas grande.
+     */
+    private double[] bigCardSpot(final Node n) {
+        final javafx.geometry.Bounds b = sceneToLocal(n.localToScene(n.getBoundsInLocal()));
+        if (b == null) {
+            return null;
+        }
+        final double margin = UiScale.px(24);
+        final double minX = margin;
+        final double maxX = getWidth() - sideWidthNow() - margin;
+        final double grown = Math.max(1.0, forge.neo.NeoSettings.hoverZoom());
+        final double half = b.getWidth() / 2 * grown;
+        final double cardLeft = b.getCenterX() - half;
+        final double cardRight = b.getCenterX() + half;
+        // Lo que cabe a cada lado, dejando el margen tambien junto a la carta.
+        final double leftRoom = cardLeft - margin - minX;
+        final double rightRoom = maxX - (cardRight + margin);
+
+        double h = Math.min(getHeight() * 0.62, UiScale.px(720));
+        double w = h / CardNode.ASPECT;
+        final boolean preferRight = b.getCenterX() < getWidth() / 2;
+        boolean right;
+        if ((preferRight ? rightRoom : leftRoom) >= w) {
+            right = preferRight;
+        } else if ((preferRight ? leftRoom : rightRoom) >= w) {
+            right = !preferRight;
+        } else {
+            right = rightRoom >= leftRoom;
+            w = Math.max(0, right ? rightRoom : leftRoom);
+            h = w * CardNode.ASPECT;
+        }
+        if (w < UiScale.px(150)) {
+            return null;
+        }
+        final double x = right ? maxX - w : minX;
+        final double y = Math.max(margin, (getHeight() - h) / 2);
+        return new double[] {x, y, w, h};
+    }
+
+    /** La carta (CardNode) en la que esta {@code target}, sin salir de {@code layer}. */
+    private CardNode cardNodeAt(final Object target, final Node layer) {
+        Node n = target instanceof Node ? (Node) target : null;
+        while (n != null && n != layer) {
+            if (n instanceof CardNode c && c != bigCard && c.getCard() != null) {
+                return c;
+            }
+            n = n.getParent();
+        }
+        return null;
     }
 
     /** Lo que mide la columna de la derecha, para que la carta grande no la tape. */
@@ -2027,6 +2353,7 @@ public class TableScreen extends Pane {
         lastStackMe = me;
         refreshStackChip();
         applyStackTargets();
+        splitStackTargets(list);
 
         // Lo que ya se ha resuelto se olvida. Los ids del motor se reciclan, y
         // uno guardado como "abierto" de hace tres turnos abriria por su cuenta
@@ -2645,6 +2972,7 @@ public class TableScreen extends Pane {
         row.setOnMouseEntered(e -> {
             hoveredStackId = item.getId();
             applyStackTargets();
+            showBigCard(row, item.getSourceCard());
         });
         row.setOnMouseExited(e -> {
             if (hoveredStackId == item.getId()) {
@@ -2724,8 +3052,13 @@ public class TableScreen extends Pane {
 
     private static String headlineOf(final StackItemView item, final PlayerView me, final forge.game.Game game) {
         final CardView src = item.getSourceCard();
-        final String name = src == null || src.getCurrentState() == null
+        String name = src == null || src.getCurrentState() == null
                 ? "" : CardText.nameOf(src.getCurrentState());
+        // La tuya boca abajo, con lo que es (Magar of the Magic Strings).
+        final String real = forge.neo.card.FaceDownName.of(src, forge.neo.match.NeoMatchUI::mayFlipHere);
+        if (real != null) {
+            name = name + " (" + real + ")";
+        }
         String head = item.isTrigger() ? NeoText.get("stack.triggerOf", name) : name;
         // Un disparo OPCIONAL se puede declinar; uno normal, no — y sin esto
         // no habia forma de distinguirlos salvo leyendo el texto entero cada
@@ -3139,7 +3472,7 @@ public class TableScreen extends Pane {
         }
         menuOverlay.show(new ZoneViewer(forge.neo.match.PlayerName.of(owner), zone, cards,
                 mayView, cardWidth * 1.15, selectable, playableOutside, this::pickedInZone,
-                menuOverlay::hide));
+                menuOverlay::hide).letTry(tryOutside, this::pickedInZone));
         gesture(Gesture.ZONE_OPEN);
     }
 
@@ -3217,6 +3550,13 @@ public class TableScreen extends Pane {
 
     /** Si el motor ha marcado esta carta como elegible ahora mismo. */
     private java.util.function.Predicate<CardView> selectable = c -> false;
+
+    /** Tu carta de tu exilio o cementerio: clicable siempre (ZoneViewer.letTry). */
+    private java.util.function.Predicate<CardView> tryOutside = c -> false;
+
+    public void setTryOutside(final java.util.function.Predicate<CardView> test) {
+        this.tryOutside = test == null ? c -> false : test;
+    }
 
     /** Si esta carta se puede LANZAR desde la zona en la que esta. */
     private java.util.function.Predicate<CardView> playableOutside = c -> false;
@@ -3488,6 +3828,18 @@ public class TableScreen extends Pane {
 
     public boolean isModalShowing() {
         return overlay.isShowing() || menuOverlay.isShowing() || zoomOverlay.isShowing();
+    }
+
+    /**
+     * Espacio con el dialogo de ordenar disparos delante: su "Auto". Solo si es
+     * lo que se ve (nada de consulta encima, sin apartar con "Ver la mesa").
+     * Ver {@link ChoiceDialog#pressAuto}.
+     */
+    public boolean pressDialogAuto() {
+        if (isConsultShowing() || !overlay.isShowing() || overlay.isPeeking()) {
+            return false;
+        }
+        return overlay.getContent() instanceof ChoiceDialog<?> dialog && dialog.pressAuto();
     }
 
     /** Lo que se CONSULTA (menu de pausa, carta ampliada) esta encima de la pregunta del motor. */
@@ -3873,6 +4225,41 @@ public class TableScreen extends Pane {
      * hay que reponerlo cuando cambian los nodos: lo llama {@link #setStack},
      * que el binder llama despues de colocar las mesas.
      */
+    /** Los ids a los que apunta algo del stack, la ultima vez. */
+    private java.util.Set<Integer> stackTargetIds = java.util.Set.of();
+
+    /**
+     * Que una ficha a la que apunta el stack no se quede en la pila de sus
+     * gemelas. Ver {@link BattlefieldPane#setTargetedTest}. Solo se reparte si
+     * cambia: el stack se repinta varias veces por segundo.
+     */
+    private void splitStackTargets(final List<StackItemView> items) {
+        final java.util.Set<Integer> ids = new java.util.HashSet<>();
+        for (final StackItemView s : items) {
+            try {
+                if (s.getTargetCards() != null) {
+                    for (final CardView c : s.getTargetCards()) {
+                        if (c != null && c.getId() > 0) {
+                            ids.add(c.getId());
+                        }
+                    }
+                }
+            } catch (final RuntimeException e) {
+                // Una vista a medio montar: se queda como estaba.
+            }
+        }
+        if (ids.equals(stackTargetIds)) {
+            return;
+        }
+        stackTargetIds = ids;
+        final java.util.function.Predicate<CardView> test =
+                cv -> cv != null && cv.getId() > 0 && ids.contains(cv.getId());
+        selfField.setTargetedTest(test);
+        for (final PlayerField f : oppFields) {
+            f.setTargetedTest(test);
+        }
+    }
+
     private void applyStackTargets() {
         final java.util.Set<Integer> cards = new java.util.HashSet<>();
         // Las cartas sin partida (maquetas, getCardForUi) tienen todas id 0:
@@ -4004,6 +4391,87 @@ public class TableScreen extends Pane {
         });
     }
 
+    /** La ultima carta soltada desde la mano, donde y cuando: de ahi sale su vuelo. */
+    private int lastDropId = -1;
+    private double lastDropX;
+    private double lastDropY;
+    private long lastDropAt;
+
+    /**
+     * <b>La carta que entra en la mesa vuela desde donde estaba</b> (Discord,
+     * 26-10-2026: <i>"a quick float to the board from the opponent's hand, or
+     * from where I release my card"</i>). Va con las animaciones: si estan
+     * encendidas sale, si no, no. Sin ajuste propio (Ana).
+     *
+     * <p>Sale de donde soltaste la carta si la arrastraste hace poco, si no del
+     * stack (un hechizo que se resuelve), de tu mano o del retrato del rival
+     * (una tierra). La carta aun no esta en su sitio cuando llega el aviso: se
+     * espera a que el refresco la pinte y entonces vuela con {@link #flyCard}.
+     */
+    public void flyIn(final CardView card, final boolean fromStack, final boolean mine, final PlayerView owner) {
+        if (card == null || !CardNode.areAnimationsEnabled()) {
+            return;
+        }
+        final javafx.geometry.Bounds from = flightSource(card, fromStack, mine, owner);
+        if (from != null) {
+            flyInLater(card, from, 0);
+        }
+    }
+
+    private void flyInLater(final CardView card, final javafx.geometry.Bounds from, final int attempt) {
+        final javafx.animation.PauseTransition wait =
+                new javafx.animation.PauseTransition(javafx.util.Duration.millis(attempt == 0 ? 20 : 60));
+        wait.setOnFinished(e -> {
+            final CardNode n = nodeOf(card);
+            if (n == null || n.getScene() == null || n.getWidth() <= 0) {
+                // Hasta ~0,7 s: lo que no aparece en ese rato no vuela.
+                if (attempt < 12) {
+                    flyInLater(card, from, attempt + 1);
+                }
+                return;
+            }
+            applyCss();
+            layout();
+            if (Boolean.getBoolean("neo.impact.log")) {
+                System.out.println("[vuelo] " + card.getName() + " desde " + (int) from.getCenterX() + ","
+                        + (int) from.getCenterY() + " (intento " + attempt + ")");
+            }
+            flyCard(n, from);
+        });
+        wait.play();
+    }
+
+    /** De donde sale el vuelo, como un rectangulo de carta pequenya en la escena. */
+    private javafx.geometry.Bounds flightSource(final CardView card, final boolean fromStack, final boolean mine,
+            final PlayerView owner) {
+        javafx.geometry.Point2D c = null;
+        if (mine && card.getId() == lastDropId && System.currentTimeMillis() - lastDropAt < 8000) {
+            c = new javafx.geometry.Point2D(lastDropX, lastDropY);
+        } else if (fromStack) {
+            final Node s = stackBox.getScene() != null && stackBox.isVisible() ? stackBox
+                    : stackChip.getScene() != null && stackChip.isVisible() ? stackChip : null;
+            c = centerOf(s);
+        } else if (mine) {
+            c = centerOf(hand);
+        } else if (owner != null) {
+            c = centerOf(portraitOf(owner));
+        }
+        if (c == null) {
+            return null;
+        }
+        final double w = UiScale.px(70);
+        final double h = w * 7 / 5;
+        return new javafx.geometry.BoundingBox(c.getX() - w / 2, c.getY() - h / 2, w, h);
+    }
+
+    private static javafx.geometry.Point2D centerOf(final Node n) {
+        if (n == null || n.getScene() == null) {
+            return null;
+        }
+        final javafx.geometry.Bounds b = n.localToScene(n.getBoundsInLocal());
+        return new javafx.geometry.Point2D(b.getCenterX(), b.getCenterY());
+    }
+
     /** Una foto de {@code n} que va de {@code fromScene} a donde esta {@code n} ahora. */
     private void flyCard(final CardNode n, final javafx.geometry.Bounds fromScene) {
         final javafx.geometry.Bounds toScene = n.localToScene(n.getBoundsInLocal());
@@ -4093,6 +4561,13 @@ public class TableScreen extends Pane {
     }
 
     private java.util.function.ToIntFunction<CardView> actionable;
+
+    /** La carta de la mano bajo el raton, o null al salir. Ver forge.neo.match.TapPreview. */
+    public void setOnHandHover(final java.util.function.Consumer<CardView> handler) {
+        this.onHandHover = handler;
+    }
+
+    private java.util.function.Consumer<CardView> onHandHover;
 
     /**
      * Que hacer cuando se clica el retrato de un jugador.
@@ -5015,6 +5490,13 @@ public class TableScreen extends Pane {
                         source, fromHand, target, cancelled ? " [CANCELADO]" : "");
             }
             if (!cancelled && onDrop != null && source != null) {
+                // Para que vuele desde aqui al entrar (flyIn).
+                if (fromHand) {
+                    lastDropId = source.getId();
+                    lastDropX = e.getSceneX();
+                    lastDropY = e.getSceneY();
+                    lastDropAt = System.currentTimeMillis();
+                }
                 onDrop.onDrop(source, fromHand, target);
             }
             // Soltarla DENTRO de la mano la cambia de sitio, como en Forge
@@ -5023,9 +5505,12 @@ public class TableScreen extends Pane {
             // primera". Es la misma soltada que antes no hacia nada (soltar
             // fuera de la mesa es arrepentirse), asi que no le quita nada a
             // jugar arrastrando.
+            // Lo que se ensenya en la mano sin ser de ella (setHandOutside) no
+            // se cambia de sitio: no esta en la mano del motor.
             if (cancelled && fromHand && source != null && onHandReorder != null
+                    && source.getZone() == forge.game.zone.ZoneType.Hand
                     && isOverHand(e.getSceneX(), e.getSceneY())) {
-                final int index = handDropIndex(e.getSceneX(), source);
+                final int index = Math.min(handDropIndex(e.getSceneX(), source), lastHand.size() - 1);
                 if (index >= 0) {
                     onHandReorder.accept(source, index);
                 }

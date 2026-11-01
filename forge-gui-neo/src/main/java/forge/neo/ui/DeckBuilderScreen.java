@@ -134,6 +134,8 @@ public class DeckBuilderScreen extends StackPane {
     private final Button clearSide = new Button();
     private final Button generate = new Button(NeoText.get("deck.generate"));
     private final Button importer = new Button(NeoText.get("deck.import"));
+    /** Volver a traer el mazo de su enlace (forge.neo.deck.DeckSource). Solo si lo tiene. */
+    private final Button updateFromUrl = new Button(NeoText.get("deck.updateFromUrl"));
 
     /**
      * Los dos botones de limitado: "Montar solo" y "Vaciar el mazo".
@@ -407,6 +409,8 @@ public class DeckBuilderScreen extends StackPane {
     /** La columna de la izquierda: buscar entre todas las cartas de Magic. */
     private Region catalogue() {
         search.setPromptText(NeoText.get(searchRules ? "deck.search.rules" : "deck.search"));
+        // t:shrine, solo en la linea de tipo (forge.neo.deck.SearchTerms)
+        search.setTooltip(new javafx.scene.control.Tooltip(NeoText.get("deck.search.tip")));
         search.getStyleClass().add("text-input");
         HBox.setHgrow(search, Priority.ALWAYS);
 
@@ -1456,7 +1460,20 @@ public class DeckBuilderScreen extends StackPane {
         // son la misma pregunta: como quiero ver el mazo.
         final Region gap3 = new Region();
         HBox.setHgrow(gap3, Priority.ALWAYS);
-        final HBox view = new HBox(6, deckSortBox(), deckSortDirection, gap3, deckFilterToggle);
+        // Lista o cuadricula (Discord, 24-10-2026). Se recuerda.
+        deckGridToggle.setId("builder-deck-grid");
+        deckGridToggle.getStyleClass().add("segment");
+        deckGridToggle.setMinWidth(Region.USE_PREF_SIZE);
+        deckGridToggle.setTooltip(new javafx.scene.control.Tooltip(NeoText.get("deck.gridView.tip")));
+        deckGridToggle.setOnAction(e -> {
+            deckGrid = !deckGrid;
+            forge.neo.NeoSettings.setBool(DECK_GRID_KEY, deckGrid);
+            forge.neo.NeoSettings.save();
+            refreshDeckGridToggle();
+            refreshDeck();
+        });
+        refreshDeckGridToggle();
+        final HBox view = new HBox(6, deckSortBox(), deckSortDirection, gap3, deckGridToggle, deckFilterToggle);
         view.setAlignment(Pos.CENTER_LEFT);
         final VBox heading = new VBox(6, title, view);
         deckFilterRow = deckFilterRow();
@@ -1532,6 +1549,16 @@ public class DeckBuilderScreen extends StackPane {
     private boolean deckColourless;
     private final TextField deckSearch = new TextField();
     private final Button deckFilterToggle = new Button();
+
+    /** El mazo en cuadricula y no en lista. Se recuerda; -Dneo.builder.grid=true lo fuerza. */
+    private boolean deckGrid = Boolean.getBoolean("neo.builder.grid")
+            || forge.neo.NeoSettings.getBool(DECK_GRID_KEY, false);
+    private static final String DECK_GRID_KEY = "deck.gridView";
+    private final Button deckGridToggle = new Button();
+
+    private void refreshDeckGridToggle() {
+        deckGridToggle.setText(NeoText.get(deckGrid ? "deck.listView" : "deck.gridView"));
+    }
     private VBox deckFilterRow;
     /**
      * Tipo, coste y rareza, ademas de color y texto (itch.io, 03-10-2026:
@@ -1749,6 +1776,21 @@ public class DeckBuilderScreen extends StackPane {
 
         importer.getStyleClass().add("btn-secondary");
         importer.setOnAction(e -> importList());
+        updateFromUrl.getStyleClass().add("btn-secondary");
+        updateFromUrl.setId("deck-update-from-url");
+        updateFromUrl.setOnAction(e -> updateFromSource());
+        refreshUpdateFromUrl();
+        // Solo pruebas: -Dneo.deck.source=URL le pone un enlace (sin guardar)
+        // para ver el boton; con -Dneo.deck.sourceUpdate=true ademas lo usa sin
+        // preguntar (es red: una peticion).
+        final String testSource = System.getProperty("neo.deck.source");
+        if (testSource != null && !testSource.isBlank()) {
+            editor.setSource(testSource);
+            refreshUpdateFromUrl();
+            if (Boolean.getBoolean("neo.deck.sourceUpdate")) {
+                javafx.application.Platform.runLater(() -> applyImportUrl(testSource, true));
+            }
+        }
 
         final Button export = new Button(NeoText.get("deck.export"));
         export.getStyleClass().add("btn-secondary");
@@ -1794,13 +1836,13 @@ public class DeckBuilderScreen extends StackPane {
         // Ningun boton se encoge por debajo de su texto: cuando la fila no cabe,
         // JavaFX lo corta con puntos suspensivos y queda un pie ilegible.
         for (final Button b : new Button[] {back, cleanup, removeMissing, exportMissing, clearSide, commander, spellButton, generate,
-                autoBuild, clearMain, importer, export, save}) {
+                autoBuild, clearMain, importer, updateFromUrl, export, save}) {
             b.setMinWidth(Region.USE_PREF_SIZE);
         }
 
         final FlowPane actions =
                 new FlowPane(8, 8, cleanup, removeMissing, exportMissing, clearSide, commander, spellButton, generate, autoBuild,
-                        clearMain, importer, export);
+                        clearMain, importer, updateFromUrl, export);
         actions.setAlignment(Pos.CENTER_RIGHT);
         actions.setMinWidth(0);
         HBox.setHgrow(actions, Priority.ALWAYS);
@@ -2125,8 +2167,8 @@ public class DeckBuilderScreen extends StackPane {
 
         final Label count = new Label();
         count.getStyleClass().add("catalogue-count");
-        final int have = editor.countOf(card);
-        count.setText(countLabel(have, editor.owned(card)));
+        final int have = editor.catalogueHave(card);
+        count.setText(countLabel(have, editor.catalogueOf(card)));
         count.setVisible(!count.getText().isEmpty());
         // Lleva mas de las que tienes (la lista de deseos de la Quest): en ambar.
         if (editor.missingOf(card) > 0) {
@@ -2199,8 +2241,8 @@ public class DeckBuilderScreen extends StackPane {
                 return;
             }
             editor.add(card, 1);
-            final int now = editor.countOf(card);
-            count.setText(countLabel(now, editor.owned(card)));
+            final int now = editor.catalogueHave(card);
+            count.setText(countLabel(now, editor.catalogueOf(card)));
             count.setVisible(!count.getText().isEmpty());
             // Y si ya lleva mas de las que tienes, en ambar desde este clic.
             count.getStyleClass().remove("catalogue-count-missing");
@@ -2303,6 +2345,26 @@ public class DeckBuilderScreen extends StackPane {
                             cardMenu(card, anchor, screenX, screenY);
                         }
                     }
+
+                    @Override
+                    public boolean canEdit() {
+                        return true;
+                    }
+
+                    @Override
+                    public void add(final PaperCard card) {
+                        addOne(card);
+                    }
+
+                    @Override
+                    public void remove(final PaperCard card) {
+                        removeOne(card);
+                    }
+
+                    @Override
+                    public boolean accepts(final PaperCard card) {
+                        return !deckFilterActive() || deckFilterAccepts(card);
+                    }
                 });
             } else {
                 stackView.refresh();
@@ -2401,7 +2463,8 @@ public class DeckBuilderScreen extends StackPane {
                 if (filtering && !deckFilterAccepts(e.getKey())) {
                     continue;
                 }
-                final Region row = deckRow(e.getKey(), e.getValue());
+                final Region row = deckGrid ? deckTile(e.getKey(), e.getValue())
+                        : deckRow(e.getKey(), e.getValue());
                 row.pseudoClassStateChanged(INVALID, illegal.contains(e.getKey().getName()));
                 rows.add(row);
                 inGroup += e.getValue();
@@ -2414,7 +2477,14 @@ public class DeckBuilderScreen extends StackPane {
                     + "  (" + (filtering ? inGroup : group.getValue()) + ")");
             heading.getStyleClass().add("deck-group");
             deckList.getChildren().add(heading);
-            deckList.getChildren().addAll(rows);
+            if (deckGrid) {
+                final javafx.scene.layout.FlowPane grid = new javafx.scene.layout.FlowPane(6, 6);
+                grid.getStyleClass().add("deck-grid");
+                grid.getChildren().addAll(rows);
+                deckList.getChildren().add(grid);
+            } else {
+                deckList.getChildren().addAll(rows);
+            }
         }
         // EL BANQUILLO, al final (Ana, 06-10-2026: no se podia consultar). Un
         // mazo importado de Moxfield lo trae con el "maybeboard", y sin verlo
@@ -2493,21 +2563,8 @@ public class DeckBuilderScreen extends StackPane {
         lacking.setVisible(missing > 0);
         lacking.setManaged(missing > 0);
 
-        final Button less = stepper("-", () -> {
-            editor.remove(card, 1);
-            refreshDeck();
-            refreshCatalogue();
-        });
-        final Button more = stepper("+", () -> {
-            final String no = editor.rejectionReason(card);
-            if (no != null) {
-                message(NeoText.get("deck.noMoreCopies"), no);
-                return;
-            }
-            editor.add(card, 1);
-            refreshDeck();
-            refreshCatalogue();
-        });
+        final Button less = stepper("-", () -> removeOne(card));
+        final Button more = stepper("+", () -> addOne(card));
 
         final HBox steps = new HBox(2, less, more);
         steps.setAlignment(Pos.CENTER_RIGHT);
@@ -2536,6 +2593,75 @@ public class DeckBuilderScreen extends StackPane {
         });
         hoverCard(row, card);
         return row;
+    }
+
+    /** Una copia menos en el mazo (los "-" de la lista, la cuadricula y la vista visual). */
+    private void removeOne(final PaperCard card) {
+        editor.remove(card, 1);
+        refreshDeck();
+        refreshCatalogue();
+    }
+
+    /** Una copia mas, si cabe (los "+"); si no, por que no. */
+    private void addOne(final PaperCard card) {
+        final String no = editor.rejectionReason(card);
+        if (no != null) {
+            message(NeoText.get("deck.noMoreCopies"), no);
+            return;
+        }
+        editor.add(card, 1);
+        refreshDeck();
+        refreshCatalogue();
+    }
+
+    /**
+     * Una carta del mazo en la CUADRICULA (Discord, 24-10-2026: <i>"a Grid View
+     * of my deck ... when I'm crafting it"</i>). Los mismos gestos que la fila:
+     * clic la amplia, clic derecho abre su menu, y al pasar el raton salen el
+     * "-" y el "+". Varias copias, una carta con su "xN".
+     */
+    private Region deckTile(final PaperCard card, final int amount) {
+        // Pequenya: en el panel del mazo tienen que caber unas cuatro por fila.
+        final double w = UiScale.px(78);
+        final forge.neo.card.CardNode node = new forge.neo.card.CardNode(w);
+        node.setRotationEnabled(false);
+        node.setBadgesVisible(false);
+        node.setCard(forge.game.card.CardView.getCardForUi(card));
+        final StackPane tile = new StackPane(node);
+        tile.getStyleClass().add("deck-tile");
+        if (amount > 1) {
+            final Label count = new Label("\u00d7" + amount);
+            count.getStyleClass().add("catalogue-count");
+            tile.getChildren().add(count);
+            StackPane.setAlignment(count, Pos.TOP_RIGHT);
+            StackPane.setMargin(count, new Insets(3));
+        }
+        final int missing = editor.missingOf(card);
+        if (missing > 0) {
+            final Label lacking = new Label(NeoText.get("deck.missing", missing));
+            lacking.getStyleClass().add("deck-row-missing");
+            tile.getChildren().add(lacking);
+            StackPane.setAlignment(lacking, Pos.TOP_LEFT);
+            StackPane.setMargin(lacking, new Insets(3));
+        }
+        final HBox steps = new HBox(3, stepper("-", () -> removeOne(card)), stepper("+", () -> addOne(card)));
+        steps.setAlignment(Pos.CENTER);
+        steps.setMaxSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
+        steps.setVisible(false);
+        tile.getChildren().add(steps);
+        StackPane.setAlignment(steps, Pos.BOTTOM_CENTER);
+        StackPane.setMargin(steps, new Insets(0, 0, 4, 0));
+        tile.hoverProperty().addListener((o, a, b) -> steps.setVisible(b));
+        javafx.scene.control.Tooltip.install(tile, new javafx.scene.control.Tooltip(CardText.nameOf(card)));
+        tile.setOnMouseClicked(e -> {
+            if (e.getButton() == MouseButton.SECONDARY) {
+                cardMenu(card, tile, e.getScreenX(), e.getScreenY());
+            } else if (e.getButton() == MouseButton.PRIMARY) {
+                zoom(card);
+            }
+        });
+        hoverCard(tile, card);
+        return tile;
     }
 
     /** Una linea del banquillo: quitarla, o pasarla al mazo. */
@@ -2611,6 +2737,8 @@ public class DeckBuilderScreen extends StackPane {
         showCardMenu(card, CardActionMenu.actions(
                 printingAction(card),
                 foilAction(card),
+                ownImageAction(card),
+                restoreImageAction(card),
                 new CardActionMenu.Action(
                         NeoText.get(editor.isSignatureSpell(card)
                                 ? "deck.dropSignature" : "deck.dropCommander"),
@@ -2656,6 +2784,8 @@ public class DeckBuilderScreen extends StackPane {
         showCardMenu(card, CardActionMenu.actions(
                 printingAction(card),
                 foilAction(card),
+                ownImageAction(card),
+                restoreImageAction(card),
                 commander,
                 secondCommanderAction(card),
                 companionAction(card),
@@ -2775,6 +2905,55 @@ public class DeckBuilderScreen extends StackPane {
             }
         });
         companionRow.getChildren().addAll(tag, node);
+    }
+
+    /**
+     * "Usar mi propia imagen..." en CUALQUIER carta (Discord, 25-10-2026: en la
+     * carta ampliada solo salia si no tenia imagen bajada). Pone tu JPG o PNG
+     * en lugar de la imagen de ESA impresion; la que habia se aparta para poder
+     * volver ({@link forge.neo.card.OwnImage}). Se ve en todas partes donde
+     * salga esa impresion, tambien en la mesa.
+     */
+    private CardActionMenu.Action ownImageAction(final PaperCard card) {
+        final String key = card.getImageKey(false);
+        if (forge.neo.card.OwnImage.shownPath(key) == null) {
+            return null;
+        }
+        return new CardActionMenu.Action(NeoText.get("zoom.ownImage"),
+                NeoText.get("deck.ownImage.detail"), true, () -> {
+                    final javafx.stage.FileChooser fc = new javafx.stage.FileChooser();
+                    fc.setTitle(NeoText.get("zoom.ownImage"));
+                    fc.getExtensionFilters().add(new javafx.stage.FileChooser.ExtensionFilter(
+                            "JPG / PNG", "*.jpg", "*.jpeg", "*.png"));
+                    final java.io.File chosen = fc.showOpenDialog(getScene() == null ? null : getScene().getWindow());
+                    if (chosen == null) {
+                        return;
+                    }
+                    try {
+                        if (forge.neo.card.CardImages.useOwnImage(key, chosen) == null) {
+                            message(NeoText.get("zoom.ownImage.failed"), chosen.getName());
+                        }
+                    } catch (final java.io.IOException ex) {
+                        System.err.println("[neo-img] no se pudo copiar " + chosen + ": " + ex);
+                        message(NeoText.get("zoom.ownImage.failed"), String.valueOf(ex.getMessage()));
+                    }
+                    refreshDeck();
+                    refreshCatalogue();
+                });
+    }
+
+    /** "Volver a la imagen original": solo si esa impresion lleva una propia. */
+    private CardActionMenu.Action restoreImageAction(final PaperCard card) {
+        final String key = card.getImageKey(false);
+        if (!forge.neo.card.OwnImage.isOwn(key)) {
+            return null;
+        }
+        return new CardActionMenu.Action(NeoText.get("deck.ownImage.restore"),
+                NeoText.get("deck.ownImage.restore.detail"), true, () -> {
+                    forge.neo.card.CardImages.restoreOriginalImage(key);
+                    refreshDeck();
+                    refreshCatalogue();
+                });
     }
 
     /**
@@ -3086,7 +3265,7 @@ public class DeckBuilderScreen extends StackPane {
                     // es la lista de siempre. Un jugador no tiene por qué
                     // saber que por dentro son caminos distintos.
                     if (looksLikeDeckUrl(text)) {
-                        applyImportUrl(text.trim());
+                        applyImportUrl(text.trim(), false);
                     } else {
                         applyImport(text);
                     }
@@ -3272,20 +3451,10 @@ public class DeckBuilderScreen extends StackPane {
      * {@link forge.neo.deck.DeckUrlFailure}.
      */
     private static String explainUrlFailure(final String url, final String message) {
-        final String site = forge.neo.deck.DeckUrlFailure.site(url);
-        switch (forge.neo.deck.DeckUrlFailure.classify(message)) {
-            case NOT_FOUND:
-                return NeoText.get("deck.import.url.notFound", site);
-            case BLOCKED:
-                return NeoText.get("deck.import.url.blocked", site);
-            case TOO_MANY:
-                return NeoText.get("deck.import.url.tooMany", site);
-            default:
-                return message;
-        }
+        return forge.neo.deck.DeckUrlFailure.explain(url, message);
     }
 
-    private void applyImportUrl(final String url) {
+    private void applyImportUrl(final String url, final boolean replacing) {
         if (busyImportingUrl) {
             return;
         }
@@ -3313,7 +3482,13 @@ public class DeckBuilderScreen extends StackPane {
                             why == null ? NeoText.get("deck.import.failed.detail") : why);
                     return;
                 }
+                if (replacing) {
+                    editor.clearForUpdate();
+                }
                 applyImportedDeck(loaded, 0, List.of());
+                // De donde salio, para "Actualizar desde el enlace" (DeckSource).
+                editor.setSource(url);
+                refreshUpdateFromUrl();
                 // Y su nombre, como en Android (itch.io, 12-10-2026: "When
                 // importing a deck on pc, bring the name with it"). Solo a un
                 // mazo que aun no esta guardado: a uno tuyo no se le cambia el
@@ -3327,6 +3502,37 @@ public class DeckBuilderScreen extends StackPane {
         }, "Game-neo-deckurl");
         t.setDaemon(true);
         t.start();
+    }
+
+    /**
+     * <b>"Actualizar desde el enlace"</b> (Discord, 30-10-2026: <i>"'Update
+     * Deck' button that is a one-click solution for any decks that were
+     * uploaded using a Moxfield link"</i>). Vuelve a bajar el mazo del enlace
+     * del que se importo y sustituye el principal y el comandante. Pregunta
+     * antes (principio 6) y no guarda: eso sigue siendo tuyo, con Guardar.
+     */
+    private void updateFromSource() {
+        final String url = editor.source();
+        if (url == null || busyImportingUrl) {
+            return;
+        }
+        overlay.setOnBackgroundClick(null);
+        overlay.show(new ConfirmDialog(NeoText.get("deck.updateFromUrl.title"),
+                NeoText.get("deck.updateFromUrl.ask", url),
+                java.util.List.of(NeoText.get("deck.updateFromUrl.yes"), NeoText.get("common.cancel")), 0,
+                choice -> {
+                    overlay.hide();
+                    if (choice == 0) {
+                        applyImportUrl(url, true);
+                    }
+                }));
+    }
+
+    /** El boton solo se ve en un mazo que sabe de donde vino. */
+    private void refreshUpdateFromUrl() {
+        final boolean on = editor.source() != null && !editor.getFormat().poolInSideboard();
+        updateFromUrl.setVisible(on);
+        updateFromUrl.setManaged(on);
     }
 
     /** Hay una descarga de mazo por URL en marcha. */
@@ -3962,6 +4168,14 @@ public class DeckBuilderScreen extends StackPane {
         for (final javafx.scene.Node node : lookupAll(".deck-art-strip")) {
             if (node instanceof DeckArtStrip strip) strip.refresh();
         }
+    }
+
+    /** Guarda con ese nombre y sale, como Guardar + Volver (prueba de la sala). */
+    public void saveLeaveForTest(final String name) {
+        editor.setName(name);
+        save();
+        System.out.println("[mazo] guardado " + editor.getName() + " (" + editor.mainCount() + " cartas)");
+        leave();
     }
 
     /** El editor de detras. Herramienta de prueba. */

@@ -154,6 +154,13 @@ public class PlayerField extends Pane {
         landRow.setPickedTest(test);
     }
 
+    /** Ver {@link BattlefieldPane#setTargetedTest}. */
+    public void setTargetedTest(final java.util.function.Predicate<CardView> test) {
+        creatureRow.setTargetedTest(test);
+        permanentRow.setTargetedTest(test);
+        landRow.setTargetedTest(test);
+    }
+
     public void setOnAttachPeek(
             final java.util.function.BiConsumer<CardView, java.util.List<CardView>> handler) {
         creatureRow.setOnAttachPeek(handler);
@@ -205,6 +212,15 @@ public class PlayerField extends Pane {
             if (on != null && !on.isEmpty()) {
                 attachedTo.put(cv.getId(), new ArrayList<>(on));
             }
+            // Y lo que tiene EXILIADO (Banishing Light, Oblivion Ring...),
+            // asomando igual que un equipo pero desvaido: CardStackNode lo
+            // distingue por la zona (Discord, 29-10-2026, del Forge de movil).
+            if (forge.neo.NeoSettings.linkedExile()) {
+                final List<CardView> exiled = linkedExile(cv);
+                if (!exiled.isEmpty()) {
+                    attachedTo.computeIfAbsent(cv.getId(), k -> new ArrayList<>()).addAll(exiled);
+                }
+            }
         }
 
         // Y lo que se pinta enganchado en algun sitio de la mesa no ocupa
@@ -255,6 +271,15 @@ public class PlayerField extends Pane {
         // el orden en que se jugaron (Discord, 11-10-2026). Ver LandOrder.
         landRow.setCards(forge.neo.card.LandOrder.sorted(lands), attachedTo);
         requestLayout();
+    }
+
+    /**
+     * Lo que este permanente tiene enlazado en el exilio: lo que vuelve cuando
+     * se vaya, y lo exiliado con el si su texto lo vuelve a usar (no el
+     * cementerio que exilio Bojuka Bog). Ver {@link forge.neo.card.LinkedExile}.
+     */
+    static List<CardView> linkedExile(final CardView cv) {
+        return forge.neo.card.LinkedExile.of(cv);
     }
 
     /** Sin el resto de la mesa: para las maquetas, que solo tienen un lado. */

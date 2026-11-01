@@ -92,11 +92,37 @@ public final class NeoQuestShop {
                 && e.getName() != null && e.getName().startsWith("Alchemy");
     }
 
+    /**
+     * Si es de las que Forge solo carga con "cargar cartas no legales": las
+     * "Funny" y las de borde plateado (Unglued, Unstable...). Sin esa opcion,
+     * {@code StaticData} descarta todas sus cartas menos las de {@code [eternal]}.
+     */
+    static boolean isFunny(final CardEdition e) {
+        return e != null && (e.getType() == CardEdition.Type.FUNNY
+                || e.getBorderColor() == CardEdition.BorderColor.SILVER);
+    }
+
+    /** Si al arrancar se cargaron las cartas no legales (lo lee {@code FModel} una vez). */
+    private static boolean funnyCardsLoaded() {
+        try {
+            return FModel.getPreferences().getPrefBoolean(
+                    forge.localinstance.properties.ForgePreferences.FPref.UI_LOAD_NONLEGAL_CARDS);
+        } catch (final RuntimeException e) {
+            return true;
+        }
+    }
+
     public static List<CardEdition> editions() {
         final List<CardEdition> out = new ArrayList<>();
         final boolean alchemy = forge.neo.NeoSettings.getBool(ALCHEMY, true);
+        final boolean funny = funnyCardsLoaded();
         for (final CardEdition e : FModel.getMagicDb().getEditions()) {
             if (!alchemy && isAlchemy(e)) {
+                continue;
+            }
+            // Sin sus cartas cargadas, un sobre "Funny" esta vacio (Discord,
+            // 26-10-2026: el de Unstable solo podia dar Steamflogger Boss).
+            if (!funny && isFunny(e)) {
                 continue;
             }
             if (e != null && (e.hasBoosterTemplate() || hasBuiltPack(e)) && NeoQuest.allowsSet(e.getCode())) {
@@ -266,6 +292,7 @@ public final class NeoQuestShop {
         final List<PaperCard> cards = copy.getAllCardsInASinglePool().toFlatList();
         NeoQuest.engine().getCards().buyPreconDeck(new forge.item.PreconDeck(copy, precon.getEdition(), null), price);
         NeoQuest.dropSideboards();
+        QuestPurchases.record(precon, 1);
         return finish(cleanDeckName(precon.getName()), new ArrayList<>(cards), before, price);
     }
 
@@ -942,6 +969,7 @@ public final class NeoQuestShop {
         // NeoQuest.dropSideboards(). Las cartas ya estan en tu coleccion.
         NeoQuest.dropSideboards();
         NeoQuest.engine().getAssets().getShopList().remove(precon);
+        QuestPurchases.record(precon, 1);
         return finish(precon.getName(), new ArrayList<>(cards), before, price);
     }
 
@@ -967,6 +995,7 @@ public final class NeoQuestShop {
         if (!(product instanceof LandPack)) {
             NeoQuest.engine().getAssets().getShopList().remove(product);
         }
+        QuestPurchases.record(product, 1);
         return finish(productName(product), new ArrayList<>(product.getCards()), before, price);
     }
 
@@ -1089,9 +1118,16 @@ public final class NeoQuestShop {
         // en WAR casi siempre. Lo encontro PackContentsCheck (09-10-2026).
         final String must = edition.getBoosterMustContain();
         final String foil = must == null || must.trim().isEmpty() ? "+" : "";
-        final StringBuilder desc = new StringBuilder("5 Common, 4 Uncommon, 1 RareMythic" + foil);
+        // Comunes, infrecuentes y la rara de la HOJA NORMAL si la expansion la
+        // tiene ("LTR cards", la que usa su sobre de siempre). Sin ella, "1
+        // RareMythic" sale de TODAS las impresiones del set, arte especial
+        // incluido: el poster de Sauron salia tambien por ahi, 1 de cada 656,
+        // ademas de por su hoja (27-10-2026).
+        final String from = hasSheet(edition, "cards") ? ":fromSheet(\"" + code + " cards\")" : "";
+        final StringBuilder desc = new StringBuilder("5 Common" + from + ", 4 Uncommon" + from
+                + ", 1 RareMythic" + from + foil);
         for (final String sheet : sheets) {
-            desc.append(", 1 fromSheet(\"").append(code).append(' ').append(sheet).append("\")");
+            desc.append(", 1 fromSheet(\"").append(weightedSheet(edition, sheet)).append("\")");
         }
         if (hasSheet(edition, "fullart")) {
             desc.append(", 1 Land:fromSheet(\"").append(code).append(" fullart\")").append(foil);
@@ -1103,6 +1139,78 @@ public final class NeoQuestShop {
                     + code + ": " + e);
             return null;
         }
+    }
+
+    /**
+     * Cuanto sale cada RAREZA de una hoja de arte: primero se sortea la rareza
+     * y luego la carta, como en un sobre de verdad. Las hojas de Forge no la
+     * miran: en la borderless de LTR (85 cartas, 31 miticas) el poster de
+     * Sauron salia igual que una comun, 1 de cada 75, y mas facil que el
+     * Sauron normal (Discord, 27-10-2026: <i>"No way the band poster is easier
+     * to get than the normal one in collector pack"</i>). Rara y mitica 7:1,
+     * como el hueco de rara de un sobre normal. Si la hoja no tiene alguna
+     * rareza (la extended art solo trae raras y miticas), se reparte entre las
+     * que tenga.
+     */
+    static double rarityShare(final forge.card.CardRarity r) {
+        if (r == null) {
+            return 0.175;
+        }
+        switch (r) {
+            case Common:
+            case BasicLand:
+                return 0.50;
+            case Uncommon:
+                return 0.30;
+            case MythicRare:
+                return 0.025;
+            default:
+                return 0.175;
+        }
+    }
+
+    /** Cuantas veces va cada carta en la hoja con peso: lo bastante para que el reparto sea fino. */
+    private static final int WEIGHT_SCALE = 20000;
+
+    /**
+     * La hoja de arte con su peso por rareza ({@link #rarityShare}), y su
+     * nombre. Se registra una vez en las hojas del motor ({@code StorageExtendable}
+     * acepta anyadir), con el codigo de la expansion delante, que es como la
+     * busca {@code BoosterGenerator.tryGetStaticSheet}: asi el generador saca
+     * las cartas con ese peso y {@link PackContents} cuenta lo mismo, porque
+     * los dos leen la hoja aplanada con sus repeticiones.
+     */
+    static String weightedSheet(final CardEdition edition, final String sheet) {
+        final String code = edition.getCode();
+        final String name = code + " neo-" + sheet.replace(' ', '-');
+        final forge.util.storage.IStorage<forge.card.PrintSheet> sheets =
+                FModel.getMagicDb().getPrintSheets();
+        synchronized (NeoQuestShop.class) {
+            if (!sheets.contains(name)) {
+                final forge.card.PrintSheet base = sheets.get(code + " " + sheet);
+                final forge.card.PrintSheet weighted = new forge.card.PrintSheet(name);
+                if (base != null) {
+                    final java.util.Map<PaperCard, Integer> copies = new java.util.LinkedHashMap<>();
+                    final java.util.Map<Double, Integer> perShare = new java.util.HashMap<>();
+                    for (final PaperCard c : base.toFlatList()) {
+                        copies.merge(c, 1, Integer::sum);
+                        perShare.merge(rarityShare(c.getRarity()), 1, Integer::sum);
+                    }
+                    double present = 0;
+                    for (final Double share : perShare.keySet()) {
+                        present += share;
+                    }
+                    for (final java.util.Map.Entry<PaperCard, Integer> e : copies.entrySet()) {
+                        final double share = rarityShare(e.getKey().getRarity());
+                        final double each = share / present / perShare.get(share);
+                        weighted.add(e.getKey(),
+                                Math.max(1, (int) Math.round(each * WEIGHT_SCALE)) * e.getValue());
+                    }
+                }
+                sheets.add(name, weighted);
+            }
+        }
+        return name;
     }
 
     /**
@@ -1129,7 +1237,11 @@ public final class NeoQuestShop {
         if (NeoQuest.credits() < price) {
             return null;
         }
-        return open(pack, price);
+        final Opened got = open(pack, price);
+        if (got != null) {
+            QuestPurchases.record(edition, 1);
+        }
+        return got;
     }
 
     /**
@@ -1147,7 +1259,11 @@ public final class NeoQuestShop {
             return buyCollector(edition, collectorBooster(edition));
         }
         final int price = collectorPrice(edition);
-        return buyMany(edition, count, NeoQuestShop::collectorBooster, pack -> price);
+        final Opened got = buyMany(edition, count, NeoQuestShop::collectorBooster, pack -> price);
+        if (got != null) {
+            QuestPurchases.record(edition, count);
+        }
+        return got;
     }
 
     // ===============================================================
@@ -1322,7 +1438,11 @@ public final class NeoQuestShop {
 
     /** Compra un sobre Jumpstart: trae UN tema al azar de los suyos, como el de verdad. */
     public static Opened buyJumpstart(final NeoJumpstart.Product product) {
-        return product == null || product.themes.isEmpty() ? null : buyJumpstart(product.draw());
+        final Opened got = product == null || product.themes.isEmpty() ? null : buyJumpstart(product.draw());
+        if (got != null) {
+            QuestPurchases.record(product, 1);
+        }
+        return got;
     }
 
     /**
@@ -1345,6 +1465,8 @@ public final class NeoQuestShop {
         final Before before = Before.now();
         NeoQuest.engine().getAssets().subtractCredits(price);
         NeoQuest.engine().getCards().addAllCards(cards);
+        // Y se apunta el sobre, para montar mazos Jumpstart con el (Discord, 26-10-2026).
+        NeoQuestJumpstart.record(theme.name(), cards);
         return finish(theme.name(), new ArrayList<>(cards), before, price);
     }
 

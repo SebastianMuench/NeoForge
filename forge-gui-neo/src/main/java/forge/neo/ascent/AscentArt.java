@@ -87,6 +87,32 @@ public final class AscentArt {
     /** Lo mismo, con otra forma de saber el favorito (para probarlo sin tocar las preferencias). */
     static PaperCard favourite(final PaperCard card, final AscentPool pool,
                                final Function<String, PaperCard> preferred) {
+        return favourite(card, pool, preferred, false);
+    }
+
+    /**
+     * <b>Tu arte en TU mazo, sea de la rareza que sea</b> (Discord, 30-10-2026:
+     * <i>"I have to change it every single time in decks"</i>: Ronin's Arsenal,
+     * Morgul-Knife, Arcane Signet, ediciones especiales impresas en mitica). Es
+     * lo mismo que hace «Tu mazo» cuando cambias el arte a mano
+     * ({@code AscentDecks.switchPrinting}), que nunca miro la rareza; solo que
+     * ahora ya sale puesto en el mazo de salida y en lo que coges.
+     *
+     * <p>⚠️ Solo en el mazo: lo que se OFRECE (premios, tienda, pozo de la run:
+     * {@link AscentPool#printing}) sigue con la misma rareza. Ahi la impresion
+     * decide en que cubo cae cada carta, y cambiarla ahi hacia que la misma
+     * semilla diera otros premios en otro proceso (seedcheck en rojo,
+     * 30-10-2026).
+     */
+    public static PaperCard forDeck(final PaperCard card, final AscentPool pool) {
+        if (card == null || !enabled()) {
+            return card;
+        }
+        return favourite(card, pool, AscentArt::preferred, true);
+    }
+
+    private static PaperCard favourite(final PaperCard card, final AscentPool pool,
+                                       final Function<String, PaperCard> preferred, final boolean anyRarity) {
         if (card == null) {
             return null;
         }
@@ -102,7 +128,7 @@ public final class AscentArt {
         if (pool != null && !pool.isAll() && !pool.codes().contains(fav.getEdition())) {
             return card;
         }
-        if (!sameRarity(fav, card)) {
+        if (!anyRarity && !sameRarity(fav, card)) {
             return card;
         }
         final PaperCard out = card.isFoil() ? fav.getFoiled() : fav;
@@ -152,7 +178,8 @@ public final class AscentArt {
                 entries.add(e);
             }
             for (final Map.Entry<PaperCard, Integer> e : entries) {
-                final PaperCard to = favourite(e.getKey(), pool, preferred);
+                // El mazo, de cualquier rareza (ver forDeck).
+                final PaperCard to = favourite(e.getKey(), pool, preferred, true);
                 if (to != e.getKey()) {
                     final int n = e.getValue();
                     cards.remove(e.getKey(), n);

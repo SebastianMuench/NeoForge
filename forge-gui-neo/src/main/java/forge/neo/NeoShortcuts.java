@@ -56,6 +56,13 @@ public final class NeoShortcuts {
         PASS_PRIORITY("passPriority"),
         /** "End Turn" de Forge (Ctrl+E), "Pass turn" de Arena (Enter). */
         PASS_TURN("passTurn"),
+        /**
+         * El boton "Resolverlo todo (N)", cuando esta puesto (Discord,
+         * 29-10-2026: "Enter for OK, 1 for End Turn and 2 for Resolve All").
+         * No existe en Forge ni en Arena; R en los tres estilos, que estaba
+         * libre en todos.
+         */
+        RESOLVE_ALL("resolveAll"),
         /** "Alpha strike" de Forge (Ctrl+A). */
         ALPHA_STRIKE("alphaStrike"),
         /**
@@ -78,6 +85,14 @@ public final class NeoShortcuts {
         AUTO_YIELD_YES("autoYieldYes"),
         /** "Auto-yield, always no" de Forge (N). */
         AUTO_YIELD_NO("autoYieldNo"),
+        /**
+         * "Pasar sola esta habilidad" para lo de arriba del stack, la opcion
+         * del menu del stack sin abrir el menu (Discord, 31-10-2026: <i>"I just
+         * wish there was a bind for choosing 'Auto-pass this ability' for
+         * whatever's on top of the stack"</i>). Como Y y N, pero sin decidir
+         * nada del disparo opcional. Nace sin tecla, por lo mismo que ellas.
+         */
+        AUTO_PASS_TOP("autoPassTop"),
         /** "Full control" de Arena (Ctrl+Shift) / "Auto pass" de Forge (P). */
         FULL_CONTROL("fullControl"),
         /** "Concede" de Forge (Ctrl+Q). Pregunta antes, como el menu de pausa. */
@@ -164,6 +179,7 @@ public final class NeoShortcuts {
         final Preset neo = Preset.NEOFORGE;
         neo.bind(Action.PASS_PRIORITY, "Space");
         neo.bind(Action.PASS_TURN, "Ctrl+E");
+        neo.bind(Action.RESOLVE_ALL, "R");
         neo.bind(Action.ALPHA_STRIKE, "Ctrl+A");
         neo.bind(Action.ATTACK_NON_TOKENS, "Ctrl+Shift+A");
         neo.bind(Action.UNDO, "Ctrl+Z");
@@ -173,6 +189,7 @@ public final class NeoShortcuts {
         neo.bind(Action.STACK_MENU, "Ctrl+Y");
         neo.bind(Action.AUTO_YIELD_YES);
         neo.bind(Action.AUTO_YIELD_NO);
+        neo.bind(Action.AUTO_PASS_TOP);
         neo.bind(Action.FULL_CONTROL);
         neo.bind(Action.CONCEDE, "Ctrl+Q");
         neo.bind(Action.SHOW_SHORTCUTS, "H");
@@ -186,6 +203,7 @@ public final class NeoShortcuts {
         final Preset forge = Preset.FORGE;
         forge.bind(Action.PASS_PRIORITY, "Space");
         forge.bind(Action.PASS_TURN, "Ctrl+E");
+        forge.bind(Action.RESOLVE_ALL, "R");
         forge.bind(Action.ALPHA_STRIKE, "Ctrl+A");
         forge.bind(Action.ATTACK_NON_TOKENS, "Ctrl+Shift+A");
         forge.bind(Action.UNDO, "Ctrl+Z");
@@ -195,6 +213,7 @@ public final class NeoShortcuts {
         forge.bind(Action.STACK_MENU, "Ctrl+Y");
         forge.bind(Action.AUTO_YIELD_YES, "Y");
         forge.bind(Action.AUTO_YIELD_NO, "N");
+        forge.bind(Action.AUTO_PASS_TOP);
         forge.bind(Action.FULL_CONTROL, "P");
         forge.bind(Action.CONCEDE, "Ctrl+Q");
         forge.bind(Action.SHOW_SHORTCUTS, "H");
@@ -211,6 +230,7 @@ public final class NeoShortcuts {
         final Preset arena = Preset.ARENA;
         arena.bind(Action.PASS_PRIORITY, "Space");
         arena.bind(Action.PASS_TURN, "Enter", "Shift+Enter");
+        arena.bind(Action.RESOLVE_ALL, "R");
         arena.bind(Action.ALPHA_STRIKE);
         arena.bind(Action.ATTACK_NON_TOKENS);
         arena.bind(Action.UNDO, "Z");
@@ -220,6 +240,7 @@ public final class NeoShortcuts {
         arena.bind(Action.STACK_MENU);
         arena.bind(Action.AUTO_YIELD_YES);
         arena.bind(Action.AUTO_YIELD_NO);
+        arena.bind(Action.AUTO_PASS_TOP);
         arena.bind(Action.FULL_CONTROL, "Ctrl+Shift");
         arena.bind(Action.CONCEDE);
         arena.bind(Action.SHOW_SHORTCUTS, "H");

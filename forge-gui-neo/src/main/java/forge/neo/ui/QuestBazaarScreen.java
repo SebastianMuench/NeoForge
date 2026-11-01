@@ -73,6 +73,10 @@ public class QuestBazaarScreen extends StackPane {
         // Clic derecho sobre una mascota: su carta en grande.
         CardZoom.install(this);
 
+        // Solo pruebas: mejoras compradas en memoria para ver las insignias.
+        if (Boolean.getBoolean("neo.bazaar.demoUpgrades")) {
+            NeoQuestBazaar.demoUpgradesForTest();
+        }
         reload();
 
         // -Dneo.bazaar.ask=Flesh: abre la pregunta del objeto cuyo nombre lo
@@ -159,6 +163,10 @@ public class QuestBazaarScreen extends StackPane {
         content.getChildren().clear();
 
         content.getChildren().add(pets());
+        final Region upgrades = upgrades();
+        if (upgrades != null) {
+            content.getChildren().add(upgrades);
+        }
 
         for (final NeoQuestBazaar.Stall stall : NeoQuestBazaar.stalls()) {
             content.getChildren().add(stallBox(stall));
@@ -510,6 +518,141 @@ public class QuestBazaarScreen extends StackPane {
         final VBox row = new VBox(4, label, choices);
         row.setPadding(new Insets(4, 0, 4, 0));
         return row;
+    }
+
+    /**
+     * Las mejoras que ya tienes, como insignias (Discord, 25-10-2026: <i>"I
+     * bought a zeppelin, I'd like to show it off"</i>). Desaparecen del puesto
+     * al comprarlas y no se veian en ningun sitio. Cada una con el icono de
+     * Forge ({@link NeoQuestBazaar#ownedUpgrades}), su nivel si tiene varios y
+     * lo que hace al pasar el raton. Sin ninguna, el apartado no sale.
+     */
+    private Region upgrades() {
+        final List<NeoQuestBazaar.OwnedUpgrade> owned = NeoQuestBazaar.ownedUpgrades();
+        if (owned.isEmpty()) {
+            return null;
+        }
+        final Label cap = new Label(NeoText.get("bazaar.upgrades"));
+        cap.getStyleClass().add("caption");
+        final javafx.scene.layout.FlowPane badges = new javafx.scene.layout.FlowPane(10, 10);
+        for (final NeoQuestBazaar.OwnedUpgrade u : owned) {
+            final Region badge = upgradeBadge(u);
+            final Region adjust = u.adjustable() ? upgradeAdjust(u) : null;
+            badges.getChildren().add(adjust == null ? badge : new VBox(4, badge, adjust));
+        }
+        final Label hint = new Label(NeoText.get("bazaar.upgrade.hint"));
+        hint.getStyleClass().add("home-subtitle");
+        hint.setWrapText(true);
+        final VBox tile = new VBox(8, cap, hint, badges);
+        tile.getStyleClass().add("stat-tile");
+        tile.setPadding(new Insets(14, 18, 14, 18));
+        tile.setId("bazaar-upgrades");
+        return tile;
+    }
+
+    /**
+     * <b>Bajar o apagar una mejora comprada</b>, como se quita una mascota
+     * (Discord, 26-10-2026: volver a la vida de salida para que cueste mas, y
+     * subirla otra vez si se pone dificil). Con un nivel, un interruptor; con
+     * varios (el Elixir, Estates), "− 2/3 +". Subir es gratis hasta lo comprado:
+     * ver {@link forge.neo.quest.QuestUpgradeLevels}.
+     */
+    private Region upgradeAdjust(final NeoQuestBazaar.OwnedUpgrade u) {
+        if (u.owned() <= 1) {
+            final boolean on = u.level() > 0;
+            final Button toggle = new Button(NeoText.get(on ? "bazaar.upgrade.on" : "bazaar.upgrade.off"));
+            toggle.getStyleClass().add("segment");
+            toggle.pseudoClassStateChanged(SELECTED, on);
+            toggle.setMaxWidth(Double.MAX_VALUE);
+            toggle.setOnAction(e -> changeUpgrade(u, on ? 0 : 1));
+            return toggle;
+        }
+        final Button less = new Button("−");
+        final Button more = new Button("+");
+        for (final Button b : new Button[] {less, more}) {
+            b.getStyleClass().add("segment");
+            b.setMinWidth(Region.USE_PREF_SIZE);
+        }
+        less.setDisable(u.level() <= 0);
+        more.setDisable(u.level() >= u.owned());
+        less.setOnAction(e -> changeUpgrade(u, u.level() - 1));
+        more.setOnAction(e -> changeUpgrade(u, u.level() + 1));
+        final Label value = new Label(NeoText.get("bazaar.upgrade.active", u.level(), u.owned()));
+        value.getStyleClass().add("home-subtitle");
+        final javafx.scene.layout.Region gap1 = new javafx.scene.layout.Region();
+        final javafx.scene.layout.Region gap2 = new javafx.scene.layout.Region();
+        javafx.scene.layout.HBox.setHgrow(gap1, javafx.scene.layout.Priority.ALWAYS);
+        javafx.scene.layout.HBox.setHgrow(gap2, javafx.scene.layout.Priority.ALWAYS);
+        final javafx.scene.layout.HBox row = new javafx.scene.layout.HBox(4, less, gap1, value, gap2, more);
+        row.setAlignment(Pos.CENTER);
+        return row;
+    }
+
+    private void changeUpgrade(final NeoQuestBazaar.OwnedUpgrade u, final int level) {
+        NeoQuestBazaar.setUpgradeLevel(u, level);
+        reload();
+        actions.changed();
+    }
+
+    static Region upgradeBadge(final NeoQuestBazaar.OwnedUpgrade u) {
+        final VBox badge = new VBox(4);
+        // Apagada (QuestUpgradeLevels): se sigue viendo, que es tuya, pero en gris.
+        if (u.level() <= 0) {
+            badge.setOpacity(0.45);
+        }
+        badge.setAlignment(Pos.CENTER);
+        badge.getStyleClass().add("set-tile");
+        badge.setPadding(new Insets(10, 12, 10, 12));
+        badge.setPrefWidth(UiScale.px(124));
+        final javafx.scene.image.Image sprite = sprite(u.iconFile());
+        if (sprite != null && u.iconRect() != null) {
+            final int[] r = u.iconRect();
+            final javafx.scene.image.ImageView icon = new javafx.scene.image.ImageView(sprite);
+            icon.setViewport(new javafx.geometry.Rectangle2D(r[0], r[1], r[2], r[3]));
+            icon.setFitWidth(UiScale.px(56));
+            icon.setFitHeight(UiScale.px(56));
+            icon.setPreserveRatio(true);
+            icon.setSmooth(true);
+            badge.getChildren().add(icon);
+        }
+        final Label name = new Label(u.name());
+        name.getStyleClass().add("duel-name");
+        name.setWrapText(true);
+        name.setMaxWidth(UiScale.px(110));
+        name.setAlignment(Pos.CENTER);
+        name.setTextAlignment(javafx.scene.text.TextAlignment.CENTER);
+        name.setMinHeight(Region.USE_PREF_SIZE);
+        badge.getChildren().add(name);
+        if (u.maxLevel() > 1) {
+            final Label level = new Label(NeoText.get("bazaar.upgradeLevel", u.level(), u.maxLevel()));
+            level.getStyleClass().add("home-subtitle");
+            badge.getChildren().add(level);
+        }
+        if (u.description() != null && !u.description().isBlank()) {
+            final javafx.scene.control.Tooltip tip = new javafx.scene.control.Tooltip(u.description());
+            tip.setWrapText(true);
+            tip.setMaxWidth(UiScale.px(420));
+            // Casi al momento (Discord, 27-10-2026: "it would be nice to see
+            // what each upgrade does if you put the mouse above the icons"):
+            // con el segundo de JavaFX parecia que no habia nada que ver.
+            tip.setShowDelay(javafx.util.Duration.millis(150));
+            tip.setShowDuration(javafx.util.Duration.INDEFINITE);
+            javafx.scene.control.Tooltip.install(badge, tip);
+        }
+        return badge;
+    }
+
+    /** Las laminas de iconos, leidas una vez cada una: la de Forge y el zepelin, que va aparte. */
+    private static final java.util.Map<String, javafx.scene.image.Image> SPRITES = new java.util.HashMap<>();
+
+    private static javafx.scene.image.Image sprite(final String file) {
+        if (file == null) {
+            return null;
+        }
+        return SPRITES.computeIfAbsent(file, k -> {
+            final java.io.File f = new java.io.File(k);
+            return f.isFile() ? new javafx.scene.image.Image(f.toURI().toString()) : null;
+        });
     }
 
     private Button petPick(final int slot, final String value, final String label,

@@ -110,6 +110,13 @@ public final class NeoMain {
             forge.neo.update.UpdateCheck.run();
             return;
         }
+        // El sonido de Linux (SteamOS): decodificar todos los MP3 sin JavaFX.
+        // Sin motor. Ver forge.neo.sound.AudioCheck.
+        if ("audiocheck".equals(cmd)) {
+            banner("Sonido sin JavaFX: los MP3 de Linux");
+            forge.neo.sound.AudioCheck.run();
+            return;
+        }
         if ("backupcheck".equals(cmd)) {
             banner("Exportar e importar tus datos (carpetas temporales)");
             forge.neo.data.BackupCheck.run();
@@ -337,6 +344,41 @@ public final class NeoMain {
                 banner("Auto-pass: los objetivos que dependen de X");
                 forge.neo.match.XTargetCheck.run();
                 break;
+            case "emergecheck":
+                // Reproduccion: emerge en el turno del rival con destello (Discord). No es de la bateria.
+                banner("Emerge con destello: lo que ofrece el motor");
+                forge.neo.match.EmergeCheck.run();
+                break;
+            case "autopaycheck":
+                // Reproduccion: "Auto" que gira de menos y deja mana flotando (Discord). No es de la bateria.
+                banner("Pago automatico: tierras giradas y reserva");
+                forge.neo.match.AutoPayCheck.run();
+                break;
+            case "electrocheck":
+                // Reproduccion: Electro en la zona de mando dando {R} (Discord). No es de la bateria.
+                banner("Electro en la zona de mando: el mana que entra");
+                forge.neo.match.ElectroCheck.run();
+                break;
+            case "persistcheck":
+                // Reproduccion: Cauldron of Souls + Atsushi contra Zodiark (Discord). No es de la bateria.
+                banner("Persistencia y sacrificio: lo que hace el motor");
+                forge.neo.match.PersistCheck.run();
+                break;
+            case "phaseguardcheck":
+                // La pregunta de dejar tu fase principal, leida del motor (Android). Ver PhaseGuard.
+                banner("Dejar la fase principal: la pregunta de Android");
+                forge.neo.match.PhaseGuardCheck.run();
+                break;
+            case "floatingcheck":
+                // Con mana flotante, el pago automatico deja elegir. Ver FloatingManaChoice.
+                banner("Mana flotante: el pago automatico deja elegir");
+                forge.neo.match.FloatingManaCheck.run();
+                break;
+            case "affordablexcheck":
+                // Elegir X: los botones, hasta lo que puedes pagar. Ver AffordableX.
+                banner("Elegir X: hasta lo que puedes pagar");
+                forge.neo.match.AffordableXCheck.run();
+                break;
             case "improvisecheck":
                 // Que el auto-pass no pase con un hechizo de improvisar o
                 // convocar: la IA no cuenta lo que se gira. Ver TapToPay.
@@ -450,6 +492,12 @@ public final class NeoMain {
                 banner("El caos: lanzarlo desde el cementerio");
                 forge.neo.match.MayhemCheck.run();
                 break;
+            case "exilecastcheck":
+                // Jugar desde el exilio y el cementerio, en la mesa de quien lo
+                // perdia a mitad de partida (Discord, 31-10-2026). Ver ExileCastCheck.
+                banner("Jugar desde el exilio: la mesa de Meria");
+                forge.neo.match.ExileCastCheck.run();
+                break;
             case "commandercolorcheck":
                 // El color elegido antes de empezar (Clara Oswald, The
                 // Prismatic Piper) se perdia al cambiar de zona y All Is Dust
@@ -478,6 +526,21 @@ public final class NeoMain {
                 // El orden del menu: mover, esconder y casillas nuevas.
                 banner("El orden del menu");
                 forge.neo.MenuLayoutCheck.run();
+                break;
+            case "handlogcheck":
+                // Tu mano en el registro cada turno (HandLog).
+                banner("Tu mano en el registro");
+                forge.neo.match.HandLogCheck.run();
+                break;
+            case "banlistcheck":
+                // Tu lista de prohibidas de cada formato (BanList).
+                banner("Las cartas prohibidas, editables");
+                forge.neo.deck.BanListCheck.run();
+                break;
+            case "destroysoundcheck":
+                // Destruir suena segun el tipo de carta (Discord: el Sol Ring gritaba).
+                banner("Destruir: el sonido segun el tipo");
+                forge.neo.sound.DestroySoundCheck.run();
                 break;
             case "soundcheck":
                 // Los sonidos de Neo Forge: que salen del jar, el azar y el ajuste.
@@ -518,6 +581,17 @@ public final class NeoMain {
                 // Lisian"). Discord, 09-10-2026. Ver TriggerDetailCheck.
                 banner("El modo de un disparo dice de quien habla");
                 forge.neo.match.TriggerDetailCheck.run();
+                break;
+            case "wardcheck":
+                // Que se vea el Ward al apuntar (Discord, 29-10-2026). Ver WardGuard.
+                banner("Apuntar a algo con Ward: se ve su coste");
+                forge.neo.match.WardGuardCheck.run();
+                break;
+            case "tapcheck":
+                // Que tierras giraria "Auto", con la carta en la mano (Discord,
+                // 29-10-2026). Ver TapPreview.
+                banner("La prevision del pago, con la carta en la mano");
+                forge.neo.match.TapPreviewCheck.run();
                 break;
             case "moxchaincheck":
                 // Girar fuentes de mana en cadena y rapido (Mox Opal sin su
@@ -701,6 +775,32 @@ public final class NeoMain {
                 // aqui mismo y esto no llega a correr.
                 banner("Ascenso: una run entera, sin ventana");
                 forge.neo.ascent.AscentCheck.run();
+                break;
+            case "deckgenseed":
+                // Si el generador de Forge da el mismo mazo con la misma semilla (medida).
+                banner("Ascenso: el generador de mazos, sembrado");
+                forge.neo.ascent.AscentDeckgenProbe.run(Long.parseLong(opt(args, "--seed", "20261028")),
+                        Integer.parseInt(opt(args, "--bracket", "3")));
+                break;
+            case "ascentpartner":
+                // Que la run de Ascenso empiece con la pareja de mando (medida).
+                banner("Ascenso: la pareja de mando en el mazo de salida");
+                forge.neo.ascent.AscentDeckgenProbe.partners();
+                break;
+            case "ascenttable":
+                // Las mesas de cuatro de Ascenso, MEDIDAS: la misma casilla a 1
+                // contra 1 y a cuatro, con una IA llevando tu mazo. No es un
+                // comprobador: tarda, y lo que dice es un numero para afinar.
+                banner("Ascenso: las mesas de cuatro, medidas");
+                if (has(args, "--fall")) {
+                    // Que al caer en una mesa la partida se cierra (AscentTableEnd).
+                    if (!forge.neo.ascent.AscentTableProbe.fall()) {
+                        throw new IllegalStateException("la mesa no se cierra al caer");
+                    }
+                } else {
+                    forge.neo.ascent.AscentTableProbe.run(Integer.parseInt(opt(args, "--games", "3")),
+                            has(args, "--final"));
+                }
                 break;
             case "reliccheck":
                 // Las 37 reliquias, JUGADAS: una partida por cada una, mirando

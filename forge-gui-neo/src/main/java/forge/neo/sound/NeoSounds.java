@@ -37,10 +37,12 @@ public final class NeoSounds {
     public static final String SETTING = "neoSounds";
 
     /**
-     * APAGADO de fabrica (Ana, 24-10-2026: "que lo active quien quiera"): quien
-     * ya juega se encuentra Forge como siempre, y lo nuestro es una opcion.
+     * ENCENDIDO de fabrica desde el 25-10-2026 (Ana: "pon por defecto mis
+     * sonidos a on"), con las tres tandas ya elegidas. Del 24 al 25-10 estuvo
+     * apagado ("que lo active quien quiera"). Quien lo haya apagado a mano lo
+     * sigue teniendo apagado: solo cambia para quien no lo ha tocado.
      */
-    public static final boolean DEFAULT = false;
+    public static final boolean DEFAULT = true;
 
     /** En un monton: "el de Forge de siempre". */
     public static final String FORGE = "";
@@ -50,7 +52,7 @@ public final class NeoSounds {
     public static final String PACK_OPEN = "pack_open";
 
     /** Subirlo al cambiar un fichero por otro con el mismo nombre (ver {@link #file}). */
-    private static final int VERSION = 1;
+    private static final int VERSION = 3;
 
     /** Evento (el nombre del sonido de Forge, sin extension) -> sus variantes. */
     private static final Map<String, String[]> POOLS = new java.util.HashMap<>();
@@ -90,6 +92,25 @@ public final class NeoSounds {
         put("sacrifice", 1);
         put("regeneration", 1);
         put("start_duel", 1);
+        // La tercera tanda (25-10-2026): las tierras a la medida de las de Forge
+        // (1,7 s), salvo la llanura, que se queda con sus caballos. La montanya
+        // pasa a ser fuego de hoguera (sustituye a la de la tanda 2).
+        put("blue_land", 1);
+        put("black_land", 1);
+        put("green_land", 1);
+        // Las tierras de varios colores, las incoloras y las de "cualquier
+        // color": Forge cae aqui (EventVisualizer) y no trae fichero.
+        put("other_land", 1);
+        put("damage", 1);
+        put("equip", 1);
+        put("phasing", 2);
+        // Destruir segun el tipo (26-10-2026, ver DestroySound). Criaturas y
+        // planeswalkers siguen con "destroy"; un tipo sin monton, tambien.
+        put("destroy_artifact_creature", 2);
+        put("destroy_artifact", 1);
+        put("destroy_land", 1);
+        put("destroy_enchantment", 1);
+        put("destroy_other", 1);
     }
 
     private NeoSounds() {
@@ -111,6 +132,40 @@ public final class NeoSounds {
             return DEFAULT;
         }
     }
+
+    /**
+     * Hacer sonar un evento: ya, o, si es destruir, un momento despues, cuando
+     * la carta ya esta en el cementerio y se sabe cual era ({@link DestroySound}).
+     * Se espera en otro hilo: el aviso llega en el de la partida, y la carta no
+     * se mueve hasta que el aviso vuelve.
+     */
+    public static void play(final String forgeName, final Runnable sound) {
+        if (!enabled() || !"destroy".equals(base(forgeName))) {
+            sound.run();
+            return;
+        }
+        final java.util.Map<forge.game.player.Player, Integer> before = DestroySound.snapshot();
+        LATER.schedule(() -> {
+            DESTROYED.set(DestroySound.poolSince(before));
+            try {
+                sound.run();
+            } catch (final RuntimeException e) {
+                System.err.println("[sonido] destroy: " + e);
+            } finally {
+                DESTROYED.remove();
+            }
+        }, 40, java.util.concurrent.TimeUnit.MILLISECONDS);
+    }
+
+    /** El monton de destruir que toca, mientras suena desde {@link #play}. */
+    private static final ThreadLocal<String> DESTROYED = new ThreadLocal<>();
+
+    private static final java.util.concurrent.ScheduledExecutorService LATER =
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+                final Thread t = new Thread(r, "neo-sonido-destruir");
+                t.setDaemon(true);
+                return t;
+            });
 
     /** Los eventos con sonidos nuestros (para el comprobador). */
     static java.util.Set<String> events() {
@@ -136,9 +191,17 @@ public final class NeoSounds {
         if (!enabled()) {
             return null;
         }
-        final String[] pool = POOLS.get(base(forgeName));
+        String[] pool = POOLS.get(base(forgeName));
         if (pool == null) {
             return null;
+        }
+        // Destruir, segun el tipo de la carta (DestroySound). Sin monton para
+        // ese tipo, el de siempre.
+        if ("destroy".equals(base(forgeName))) {
+            final String byType = DESTROYED.get();
+            if (byType != null && POOLS.containsKey(byType)) {
+                pool = POOLS.get(byType);
+            }
         }
         final String choice = pool[ThreadLocalRandom.current().nextInt(pool.length)];
         return choice.isEmpty() ? null : file(choice);

@@ -114,6 +114,66 @@ public final class PackContentsCheck {
         check(collectorMisses.isEmpty(), collectorPacks + " sobres de colector abiertos: todo en su lista",
                 "cartas de colector fuera de la lista: " + collectorMisses);
 
+        // 1b1. Y por RAREZA dentro de cada hoja de arte (Discord, 27-10-2026: el
+        // poster mitico de Sauron salia 1 de cada 75, mas facil que el normal).
+        final CardEdition ltr = forge.model.FModel.getMagicDb().getEditions().get("LTR");
+        double poster = 0;
+        double plainSauron = 0;
+        double borderlessCommon = 0;
+        if (ltr != null) {
+            for (final PackContents.Pull p : PackContents.ofCollector(ltr)) {
+                final PaperCard c = p.getCard();
+                if ("Sauron, the Dark Lord".equals(c.getName()) && "744".equals(c.getCollectorNumber())) {
+                    poster = p.getPerPack();
+                }
+                if ("Sauron, the Dark Lord".equals(c.getName()) && "224".equals(c.getCollectorNumber())) {
+                    plainSauron = p.getPerPack();
+                }
+                if (c.getRarity() == forge.card.CardRarity.Common
+                        && forge.model.FModel.getMagicDb().getPrintSheets().get("LTR borderless") != null
+                        && forge.model.FModel.getMagicDb().getPrintSheets().get("LTR borderless").contains(c)) {
+                    borderlessCommon = Math.max(borderlessCommon, p.getPerPack());
+                }
+            }
+        }
+        if (ltr != null) {
+            // Como queda la hoja con peso: cuantas cartas y que parte se lleva cada rareza.
+            final forge.card.PrintSheet base = forge.model.FModel.getMagicDb().getPrintSheets().get("LTR borderless");
+            final forge.card.PrintSheet w = forge.model.FModel.getMagicDb().getPrintSheets()
+                    .get(NeoQuestShop.weightedSheet(ltr, "borderless"));
+            final java.util.Map<forge.card.CardRarity, Integer> by = new java.util.TreeMap<>();
+            for (final PaperCard c : w.toFlatList()) {
+                by.merge(c.getRarity(), 1, Integer::sum);
+            }
+            System.out.println("  [i  ] LTR borderless: " + base.toFlatList().size() + " entradas, con peso "
+                    + w.toFlatList().size() + " " + by);
+        }
+        check(ltr != null && poster > 0 && poster < plainSauron
+                        && (borderlessCommon == 0 || poster < borderlessCommon),
+                String.format(java.util.Locale.ROOT,
+                        "colector de LTR por rareza: el poster de Sauron 1 de cada %d (una comun borderless 1 de cada %d; el normal 1 de cada %d)",
+                        Math.round(1 / Math.max(poster, 1e-9)),
+                        borderlessCommon == 0 ? 0 : Math.round(1 / borderlessCommon),
+                        Math.round(1 / Math.max(plainSauron, 1e-9))),
+                "colector de LTR: el poster mitico no es el mas raro (" + poster + " / normal " + plainSauron + " / comun " + borderlessCommon + ")");
+
+        // 1b1. Las Nazgul de otra ilustracion, en el sobre NORMAL de LTR
+        // (AltArtsInPacks, Discord 31-10-2026: faltaba la #339). Las nueve,
+        // cada una como una infrecuente mas.
+        if (ltr != null) {
+            final java.util.Map<String, Double> nazgul = new java.util.TreeMap<>();
+            for (final PackContents.Pull p : PackContents.of(ltr)) {
+                if ("Nazgûl".equals(p.getCard().getName())) {
+                    nazgul.put(p.getCard().getCollectorNumber(), p.getPerPack());
+                }
+            }
+            final Double first = nazgul.get("100");
+            final Double last = nazgul.get("339");
+            check(nazgul.size() == 9 && first != null && last != null && Math.abs(first - last) < first * 0.01,
+                    "sobre normal de LTR: las 9 Nazgul (" + nazgul.keySet() + "), la #339 tanto como la #100",
+                    "sobre normal de LTR: Nazgul que pueden salir " + nazgul);
+        }
+
         // 1b2. Las que Forge trae sin sobre y se les monta uno (22-10-2026):
         // Assassin's Creed de 7, Mystery Booster 2 y sus cartas de prueba de 12, y
         // (24-10-2026) el Mystery Booster Commander de 20, como el de verdad.
@@ -336,6 +396,12 @@ public final class PackContentsCheck {
                                     + " comandante en su sitio %s, segunda copia %s, problema: %s, el de la tienda intacto %s",
                             mode.name(), name, refused, first != null, second != null, before - NeoQuest.credits(),
                             price * 2L, placed, twice, problem, untouched));
+            // "Comprado x2" en la tienda (QuestPurchases, Discord 28-10-2026). La
+            // compra rechazada sin dinero no cuenta.
+            final int counted = QuestPurchases.count(precon);
+            check(counted == 2,
+                    String.format(Locale.ROOT, "Quest de %s: la tienda apunta %s como comprado x2", mode.name(), name),
+                    String.format(Locale.ROOT, "Quest de %s: %s apuntado como comprado x%d, no x2", mode.name(), name, counted));
         } finally {
             NeoQuest.delete(quest);
             prefs.setPref(forge.gamemodes.quest.data.QuestPreferences.QPref.CURRENT_QUEST, current);

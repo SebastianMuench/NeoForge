@@ -219,6 +219,11 @@ public final class NeoGame {
      */
     static volatile java.util.function.Consumer<NeoMatchUI> onUiForTest;
 
+    /** Solo medidas de fuera del paquete (Ascenso): la interfaz de la partida que va a empezar. */
+    public static void setOnUiForTest(final java.util.function.Consumer<NeoMatchUI> hook) {
+        onUiForTest = hook;
+    }
+
     public interface Seating {
         /** Las variantes de la partida. Van a las reglas Y a {@code forVariants}. */
         EnumSet<GameType> variants();
@@ -394,7 +399,12 @@ public final class NeoGame {
             // El perfil vacio significa "el que tenga puesto Forge": es lo que
             // hace la sobrecarga corta, asi que no hay que tratar el null aparte.
             final forge.LobbyPlayer passing = seating == null ? null : seating.player(i, aiProfile);
-            ai.setPlayer(passing != null ? passing : forge.neo.look.NeoPlayers.ai(i, aiProfile));
+            // El nombre de Personalizar → Rivales (el suyo, al azar o el de su
+            // comandante) solo si juegas tu: una partida observada del torneo
+            // reconoce al ganador por el nombre guardado (NeoAppTournament).
+            ai.setPlayer(passing != null ? passing
+                    : mode == NeoMatchUI.Mode.HUMAN ? forge.neo.look.NeoPlayers.ai(i, aiProfile, aiDeck)
+                    : forge.neo.look.NeoPlayers.ai(i, aiProfile));
             testRelics(ai);
             players.add(ai);
         }
@@ -1087,6 +1097,7 @@ public final class NeoGame {
     public static void applyEnginePrefs() {
         final ForgePreferences prefs = FModel.getPreferences();
         prefs.setPref(FPref.YIELD_AUTO_PASS_NO_ACTIONS, NeoSettings.getBool(NeoSettings.AUTO_PASS, true));
+        refreshAutoDecisionMode();
         // Grabar la partida (ReplaySession.begin lo mira ANTES de openView: por
         // eso va aqui, que tambien se llama antes de arrancar cada partida).
         prefs.setPref(FPref.UI_RECORD_REPLAYS, NeoSettings.recordReplays());
@@ -1217,6 +1228,12 @@ public final class NeoGame {
     public static void refreshAutoPass() {
         FModel.getPreferences().setPref(FPref.YIELD_AUTO_PASS_NO_ACTIONS,
                 NeoSettings.getBool(NeoSettings.AUTO_PASS, true));
+    }
+
+    /** Cuanto se recuerda lo marcado en el stack: ver NeoSettings.AUTO_DECISION. */
+    public static void refreshAutoDecisionMode() {
+        FModel.getPreferences().setPref(FPref.UI_AUTO_DECISION_MODE,
+                NeoSettings.AUTO_DECISION_MODES[NeoSettings.autoDecisionMode()]);
     }
 
     /** Devuelve el primer mazo de Commander del usuario, o null si no hay. */

@@ -424,6 +424,11 @@ public final class DeckEditor {
         return dirty;
     }
 
+    /** Con que nombre se guardo por ultima vez, o null si no se ha guardado. */
+    public String getSavedName() {
+        return savedAs;
+    }
+
     // ---------------------------------------------------------------
     // La funda del mazo
 
@@ -552,7 +557,15 @@ public final class DeckEditor {
      * {@link #catalogueGroupLabel}; {@code null} sin grupos.
      */
     public String catalogueGroupOf(final PaperCard c) {
-        switch (group) {
+        return groupKey(group, c);
+    }
+
+    /**
+     * En que grupo cae una carta con el criterio {@code g} (el del catalogo o
+     * el de la vista del mazo); {@code null} con {@link Group#NONE}.
+     */
+    public static String groupKey(final Group g, final PaperCard c) {
+        switch (g == null ? Group.NONE : g) {
             case TYPE:
                 return groupOf(c);
             case COLOR: {
@@ -1109,6 +1122,49 @@ public final class DeckEditor {
         return OTHER;
     }
 
+    /**
+     * EL MAZO PARTIDO CON CUALQUIER CRITERIO (Discord, 24-10-2026: ver el mazo
+     * por coste, color o rareza, no solo por tipo). Por tipo es exactamente lo
+     * de siempre ({@link #typeCounts} + {@link #cardsInGroup}); con los demas,
+     * los grupos van en el orden del catalogo ({@code GROUP_ORDER}, las tierras
+     * al final por coste) y cada uno ordenado como la lista del mazo.
+     */
+    public Map<String, List<Map.Entry<PaperCard, Integer>>> deckGroups(final Group g) {
+        final Map<String, List<Map.Entry<PaperCard, Integer>>> out = new LinkedHashMap<>();
+        if (g == null || g == Group.NONE || g == Group.TYPE) {
+            for (final String type : typeCounts().keySet()) {
+                out.put(type, cardsInGroup(type));
+            }
+            return out;
+        }
+        final List<Map.Entry<PaperCard, Integer>> all = new ArrayList<>();
+        for (final Map.Entry<PaperCard, Integer> e : deck.getMain()) {
+            all.add(e);
+        }
+        final Comparator<PaperCard> order = orderOf(deckSort, deckSortReversed, "");
+        all.sort((a, b) -> order.compare(a.getKey(), b.getKey()));
+        final List<String> keys = new ArrayList<>();
+        final Map<String, List<Map.Entry<PaperCard, Integer>>> buckets = new LinkedHashMap<>();
+        for (final Map.Entry<PaperCard, Integer> e : all) {
+            final String key = groupKey(g, e.getKey());
+            buckets.computeIfAbsent(key, k -> {
+                keys.add(k);
+                return new ArrayList<>();
+            }).add(e);
+        }
+        keys.sort(Comparator.comparingInt(k -> {
+            if (g == Group.COST && LANDS.equals(k)) {
+                return Integer.MAX_VALUE;
+            }
+            final int i = GROUP_ORDER.indexOf(k);
+            return i < 0 ? Integer.MAX_VALUE - 1 : i;
+        }));
+        for (final String k : keys) {
+            out.put(k, buckets.get(k));
+        }
+        return out;
+    }
+
     /** Las cartas del mazo de un grupo, ordenadas por coste y nombre. */
     public List<Map.Entry<PaperCard, Integer>> cardsInGroup(final String group) {
         final List<Map.Entry<PaperCard, Integer>> out = new ArrayList<>();
@@ -1199,7 +1255,57 @@ public final class DeckEditor {
                     : forge.neo.NeoText.get(have == 1 ? "reject.ownOne" : "reject.ownSome",
                             have, forge.neo.card.CardText.nameOf(card));
         }
+        // Y en limitado, ESTA impresion: lo que queda de ella en la banda (el
+        // pozo). Con una Elenda de cada arte, la tuya ya puesta se apaga y queda
+        // la otra para meter; sin esto el techo por nombre dejaba meter dos de
+        // la misma (itch.io, 27-10-2026).
+        if (pooledPrinting(card) && poolLeft(card) <= 0) {
+            final int exact = catalogueOf(card);
+            return exact == 0
+                    ? forge.neo.NeoText.get("reject.notOwned", forge.neo.card.CardText.nameOf(card))
+                    : forge.neo.NeoText.get(exact == 1 ? "reject.ownOne" : "reject.ownSome",
+                            exact, forge.neo.card.CardText.nameOf(card));
+        }
         return null;
+    }
+
+    /** Si esta carta se cuenta POR IMPRESION: en limitado, menos las basicas (que no salen del pozo). */
+    private boolean pooledPrinting(final PaperCard card) {
+        return format.poolInSideboard() && card != null && !format.showsAllCards()
+                && (card.getRules() == null || !card.getRules().getType().isBasicLand());
+    }
+
+    /** Cuantas quedan de ESTA impresion en el pozo (la banda). */
+    private int poolLeft(final PaperCard card) {
+        final CardPool side = deck.get(DeckSection.Sideboard);
+        return side == null ? 0 : side.count(card);
+    }
+
+    /**
+     * El primer numero de la pastilla del catalogo: cuantas lleva el mazo.
+     *
+     * <p>En limitado, de ESTA impresion y solo en el principal: la banda es el
+     * pozo, y contarla hacia que el numero no bajara nunca — siempre "2/2"
+     * (itch.io, 27-10-2026: <i>"Adding a card from the pool to the deck doesn't
+     * change the first number"</i>). Fuera, como siempre: por nombre.
+     */
+    public int catalogueHave(final PaperCard card) {
+        if (pooledPrinting(card)) {
+            return deck.getMain().count(card);
+        }
+        return countOf(card);
+    }
+
+    /**
+     * El segundo: de cuantas. En limitado, las que tienes de ESTA impresion
+     * (mazo mas pozo): dos Elendas de distinto arte son "1/1" y "1/1", no dos
+     * "2/2" que parecen cuatro. Fuera, {@link #owned}.
+     */
+    public int catalogueOf(final PaperCard card) {
+        if (pooledPrinting(card)) {
+            return deck.getMain().count(card) + poolLeft(card);
+        }
+        return owned(card);
     }
 
     /**
@@ -1252,8 +1358,10 @@ public final class DeckEditor {
         final int used = format.poolInSideboard() ? countInMain(card) : countOf(card);
         final int roomByOwned = owned == Integer.MAX_VALUE
                 ? Integer.MAX_VALUE : Math.max(0, owned - used);
+        // Y de ESTA impresion, lo que queda en el pozo (ver rejectionReason).
+        final int roomByPrinting = pooledPrinting(card) ? poolLeft(card) : Integer.MAX_VALUE;
 
-        return Math.min(roomByRules, roomByOwned);
+        return Math.min(Math.min(roomByRules, roomByOwned), roomByPrinting);
     }
 
     /**
@@ -1456,8 +1564,33 @@ public final class DeckEditor {
             return;
         }
         final int there = side.count(card);
+        int left = amount;
         if (there > 0) {
-            side.remove(card, Math.min(amount, there));
+            side.remove(card, Math.min(left, there));
+            left -= Math.min(left, there);
+        }
+        // Y si de ESA impresion no queda, sale otra de la misma carta. El techo
+        // ({@link #roomFor}) cuenta por nombre, asi que con una Elenda de cada
+        // arte el catalogo deja meter dos de la misma; sacando solo la exacta
+        // la segunda no salia de ningun sitio, y al quitarla volvia a la banda
+        // como carta NUEVA: el pool crecia una cada vez (itch.io, 27-10-2026,
+        // "giving you two free cards. You can seemingly repeat this").
+        if (left > 0) {
+            final String key = normalized(card.getName());
+            final List<PaperCard> others = new ArrayList<>();
+            for (final Map.Entry<PaperCard, Integer> e : side) {
+                if (normalized(e.getKey().getName()).equals(key)) {
+                    others.add(e.getKey());
+                }
+            }
+            for (final PaperCard other : others) {
+                final int n = Math.min(left, side.count(other));
+                side.remove(other, n);
+                left -= n;
+                if (left <= 0) {
+                    break;
+                }
+            }
         }
     }
 
@@ -1516,6 +1649,30 @@ public final class DeckEditor {
         }
         final PaperCard plain = FModel.getMagicDb().getCommonCards().getCard(card.getName());
         return plain == null ? card : plain;
+    }
+
+    /** El enlace del que se importo el mazo ({@link DeckSource}), o null. */
+    public String source() {
+        return DeckSource.of(deck);
+    }
+
+    public void setSource(final String url) {
+        if (DeckSource.set(deck, url)) {
+            dirty = true;
+        }
+    }
+
+    /**
+     * Vacia el principal y la zona de mando para volver a traer el mazo de su
+     * enlace ({@link DeckSource}). El banquillo se queda: la importacion por
+     * enlace no lo trae (solo el companero, que se vuelve a poner).
+     */
+    public void clearForUpdate() {
+        deck.getMain().clear();
+        for (final PaperCard c : new ArrayList<>(commanders())) {
+            removeCommander(c);
+        }
+        dirty = true;
     }
 
     /** Si el mazo lleva reglas de la casa ({@link HouseRules}). */

@@ -286,9 +286,27 @@ public class TableBinder {
         // jugador que esta en la partida y no se ve por ninguna parte, que es
         // mucho peor que verlos de uno en uno. Si no caben todos, pestanyas.
         final boolean wanted = multiBoard() && !opponents.isEmpty();
+        // AL CAER UN RIVAL, SU MESA SE VA (Discord, 30-10-2026: "Dynamically
+        // hiding the enemy board after they're knocked out if you have 'View
+        // all battlefields' on, goes from 4 players, to 3, then 2"): los que
+        // siguen en pie se reparten su sitio, como la cuadricula de Android
+        // (su decision 489). El GameView guarda a todos hasta el final, asi que
+        // se mira getHasLost. Con pestanyas sigue la suya, por si quieres mirar
+        // como acabo; y si ya no queda nadie en pie (el final), todos.
+        final List<PlayerView> standing = new ArrayList<>();
+        for (final PlayerView p : opponents) {
+            if (!p.getHasLost()) {
+                standing.add(p);
+            }
+        }
+        final List<PlayerView> seated = wanted && !standing.isEmpty() ? standing : opponents;
+        if (wanted && seated.size() == 1 && top != null && top.getHasLost()) {
+            top = seated.get(0);
+            viewedOpponent = top;
+        }
         final int room = table.maxOpponentSeats();
-        final boolean fits = wanted && room >= opponents.size();
-        final int seats = fits ? opponents.size() : 1;
+        final boolean fits = wanted && room >= seated.size();
+        final int seats = fits ? seated.size() : 1;
         table.setOpponentSeats(seats);
 
         // Y si lo pidio y no cabe, SE DICE.
@@ -310,13 +328,13 @@ public class TableBinder {
             table.showInfo(
                     forge.neo.NeoText.get("table.allBoards.tight.title"),
                     forge.neo.NeoText.get("table.allBoards.tight.body",
-                            opponents.size(), room));
+                            seated.size(), room));
         }
         if (fits) {
             warnedNoRoom = false;
         }
 
-        table.setOpponents(opponents, top, gv.getPlayerTurn(), bottom);
+        table.setOpponents(seats > 1 ? seated : opponents, top, gv.getPlayerTurn(), bottom);
         // Donde estaba cada equipo o aura ANTES de recolocar (attachmentsMoved).
         table.noteAttachmentsBefore();
 
@@ -326,8 +344,8 @@ public class TableBinder {
             // animar. Cada asiento tiene su jugador fijo mientras dure.
             shownOpponent = null;
             applyPlayer(gv, bottom, -1);
-            for (int i = 0; i < opponents.size(); i++) {
-                applyPlayer(gv, opponents.get(i), i);
+            for (int i = 0; i < seated.size(); i++) {
+                applyPlayer(gv, seated.get(i), i);
             }
         } else {
             // Cambio de rival a la vista: la mesa de arriba se sustituye entera
@@ -599,6 +617,24 @@ public class TableBinder {
     }
 
     /**
+     * Los nombres de sus comandantes para la barra (PlayerBar.setCommanderNames),
+     * traducidos y esten donde esten: en la mesa, en el cementerio o en la zona
+     * de mando. Vacio si la partida no es de comandante.
+     */
+    static List<String> commanderNames(final PlayerView p) {
+        final List<String> out = new ArrayList<>();
+        final List<CardView> cmds = p.getCommanders();
+        if (cmds != null) {
+            for (final CardView c : cmds) {
+                if (c != null && c.getName() != null && !c.getName().isEmpty()) {
+                    out.add(forge.util.CardTranslation.getTranslatedName(c.getName()));
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
      * Cuanto dano de comandante lleva este jugador, <b>de cada comandante</b>.
      *
      * <p>Uno por uno y no sumado, porque asi es la regla y asi lo lleva el
@@ -829,6 +865,7 @@ public class TableBinder {
         bar.setCommanderDamage(commanderDamage(gv, p));
         bar.setDetails(detailsOf(p));
         bar.setPlayerName(PlayerName.of(p));
+        bar.setCommanderNames(commanderNames(p));
         bar.setLife(p.getLife());
         bar.setActiveTurn(p.equals(gv.getPlayerTurn()));
         // Por equipos, el de tu lado se sienta arriba como un rival mas: la
@@ -929,6 +966,10 @@ public class TableBinder {
                     hasPlayable(p, ZoneType.Graveyard), hasPlayable(p, ZoneType.Exile));
             // La mano solo se ve entera si es la nuestra; la del rival se
             // muestra como reverso en la barra (contador de MANO).
+            // Y al final de la mano, desvaido, lo que puedes lanzar desde el
+            // cementerio o el exilio (Discord, 29-10-2026).
+            table.setHandOutside(forge.neo.NeoSettings.handShowsOutside()
+                    ? castableOutsideForHand(p) : java.util.List.of());
             table.setHand(toList(p.getHand()));
             table.setCommandZone(toList(p.getCommand()), p);
         }
@@ -987,6 +1028,40 @@ public class TableBinder {
             }
         }
         return false;
+    }
+
+    /**
+     * Lo que se ensenya en la mano sin estar en ella: lo que puedes lanzar YA
+     * desde un cementerio o un exilio. Lo mismo que enciende sus pilas
+     * ({@link #hasPlayable}), carta a carta: la lista del motor (de quien sea
+     * la carta: un exilio del rival que te deja jugarla) y lo que esa lista se
+     * deja en tus zonas (lo planeado, el caos). Ni el mando (ya se ve) ni la
+     * biblioteca (su primera carta ya sale en el mazo).
+     */
+    private java.util.List<CardView> castableOutsideForHand(final PlayerView me) {
+        final NeoMatchUI ui = matchUi;
+        if (ui == null) {
+            return java.util.List.of();
+        }
+        final java.util.Map<Integer, CardView> out = new java.util.LinkedHashMap<>();
+        for (final CardView cv : playableOutside()) {
+            if (cv != null && (cv.getZone() == ZoneType.Graveyard || cv.getZone() == ZoneType.Exile)
+                    && ui.isPlayableOutside(cv)) {
+                out.putIfAbsent(cv.getId(), cv);
+            }
+        }
+        for (final ZoneType zone : new ZoneType[] {ZoneType.Graveyard, ZoneType.Exile}) {
+            final var cards = me.getCards(zone);
+            if (cards == null) {
+                continue;
+            }
+            for (final CardView cv : cards) {
+                if (cv != null && !out.containsKey(cv.getId()) && ui.isPlayableOutside(cv)) {
+                    out.put(cv.getId(), cv);
+                }
+            }
+        }
+        return new java.util.ArrayList<>(out.values());
     }
 
     /** Lo que el motor dice que puedes lanzar desde fuera de mano y campo. */

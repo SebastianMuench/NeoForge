@@ -180,6 +180,36 @@ public final class NeoSettings {
      */
     public static final String ORDER_HAND = "orderHand";
 
+    /**
+     * Lo que se puede lanzar desde el cementerio o el exilio, ensenyado al
+     * final de la mano (Discord, 29-10-2026, del Forge de movil). Encendido de
+     * fabrica. {@code -Dneo.handOutside=false} lo fuerza sin escribir nada.
+     */
+    public static final String HAND_OUTSIDE = "handShowsOutside";
+
+    /**
+     * Lo que un permanente tiene en el exilio (Banishing Light...), asomando
+     * por debajo como un equipo (Discord, 29-10-2026, "Show Linked Exile Cards"
+     * del Forge de movil). Encendido. {@code -Dneo.linkedExile=false} lo fuerza.
+     */
+    public static final String LINKED_EXILE = "linkedExile";
+
+    public static boolean linkedExile() {
+        final String forced = System.getProperty("neo.linkedExile");
+        if (forced != null && !forced.isEmpty()) {
+            return Boolean.parseBoolean(forced);
+        }
+        return getBool(LINKED_EXILE, true);
+    }
+
+    public static boolean handShowsOutside() {
+        final String forced = System.getProperty("neo.handOutside");
+        if (forced != null && !forced.isEmpty()) {
+            return Boolean.parseBoolean(forced);
+        }
+        return getBool(HAND_OUTSIDE, true);
+    }
+
     public static boolean orderHand() {
         final String forced = System.getProperty("neo.orderHand");
         if (forced != null && !forced.isEmpty()) {
@@ -288,6 +318,25 @@ public final class NeoSettings {
                 : get(TOUCH_HAND, TOUCH_HAND_OFF);
         return TOUCH_HAND_FINGER.equals(v) || TOUCH_HAND_ALWAYS.equals(v) ? v : TOUCH_HAND_OFF;
     }
+    /**
+     * <b>Como se llaman los rivales en una partida normal</b> (Discord,
+     * 30-10-2026: <i>"AI Player names randomly generated or changed to the
+     * name of the commander they're using"</i>): los de Personalizar
+     * ({@link #AI_NAMES_SAVED}, de fabrica), uno al azar en cada partida, o el
+     * nombre corto de su comandante. Ver {@code NeoPlayers.ai(int, String, Deck)}.
+     */
+    public static final String AI_NAMES = "aiNameMode";
+    public static final String AI_NAMES_SAVED = "saved";
+    public static final String AI_NAMES_RANDOM = "random";
+    public static final String AI_NAMES_COMMANDER = "commander";
+
+    /** {@code -Dneo.aiNames=saved|random|commander} lo fuerza sin escribir en las preferencias. */
+    public static String aiNames() {
+        final String forced = System.getProperty("neo.aiNames");
+        final String v = forced != null && !forced.isEmpty() ? forced : get(AI_NAMES, AI_NAMES_SAVED);
+        return AI_NAMES_RANDOM.equals(v) || AI_NAMES_COMMANDER.equals(v) ? v : AI_NAMES_SAVED;
+    }
+
     /** Ventana a pantalla completa. */
     public static final String FULLSCREEN = "fullscreen";
     /** Pagar el mana automaticamente al lanzar, en vez de clicar tierras. */
@@ -310,6 +359,29 @@ public final class NeoSettings {
     /** Si el mana se paga solo. Ver {@link #AUTO_MANA_DEFAULT}. */
     public static boolean autoPayMana() {
         return getBool(AUTO_MANA, AUTO_MANA_DEFAULT);
+    }
+
+    /**
+     * Que el pago automatico no gire criaturas (Discord, 26-10-2026). Apagado
+     * de fabrica. Ver {@code forge.neo.match.AutoPayCreatures}. La misma clave
+     * en Android.
+     */
+    public static final String AUTO_MANA_NO_CREATURES = "autoManaNoCreatures";
+
+    public static boolean autoManaNoCreatures() {
+        return getBool(AUTO_MANA_NO_CREATURES, false);
+    }
+
+    /**
+     * El interruptor del pago automatico en el menu de la partida (Discord,
+     * 26-10-2026: <i>"An easily accessible button that toggles auto pay
+     * without having to go into the settings"</i>). Apagado de fabrica: lo que
+     * sale nuevo en la mesa, solo si se pide (Ana). La misma clave en Android.
+     */
+    public static final String AUTO_MANA_QUICK = "autoManaQuick";
+
+    public static boolean autoManaQuick() {
+        return getBool(AUTO_MANA_QUICK, false);
     }
 
     /**
@@ -345,6 +417,13 @@ public final class NeoSettings {
      * {@code 1} en el centro, esperando a que pulses ({@code PromptBanner.showAlert}).
      */
     public static final String NEWS_STYLE = "newsStyle";
+
+    /**
+     * Con {@link #NEWS_STYLE} en el centro: a los cuantos segundos se cierra
+     * solo el aviso si no lo pulsas. {@code 0} nunca (de fabrica) · 5 · 7 · 10.
+     * Discord, 27-10-2026. Ver {@code PromptBanner.showAlert}.
+     */
+    public static final String NEWS_AUTOCLOSE = "newsAutoClose";
 
     /**
      * <b>Parar la partida mientras el jugador lee.</b>
@@ -720,6 +799,14 @@ public final class NeoSettings {
     public static final String SLIM_BARS = "slimBars";
 
     /**
+     * Tu barra junto a la mano, en una ficha, en vez de a todo el ancho encima
+     * de ella (Discord, 28-10-2026): la mesa gana esa franja y la mano se
+     * estrecha. Apagado de fabrica; con la columna plegada no se aplica (ahi la
+     * fila de tu barra lleva los botones).
+     */
+    public static final String SELF_BAR_BESIDE_HAND = "selfBarBesideHand";
+
+    /**
      * Poder mover y agrandar esa carta (arrastrar, rueda, esquina). <b>Apagado
      * de fabrica</b>: apagado es el cartel de siempre, sin un gesto nuevo que
      * se pueda disparar sin querer. Ver {@code PromptBanner}.
@@ -806,6 +893,79 @@ public final class NeoSettings {
     public static final String MODERN_RIVALS = "modernRivals";
 
     /**
+     * El color de lo que puedes jugar ahora (Discord, 26-10-2026: <i>"it's
+     * really hard to tell if a card is playable. The bluish highlight border
+     * doesn't stand out much, especially on blue cards"</i>). Un indice en
+     * {@link #ACTIONABLE_COLORS}; la misma clave en Android.
+     */
+    public static final String ACTIONABLE_COLOR = "actionableColor";
+
+    /**
+     * Los colores que se ofrecen: el celeste de siempre y otros que no se
+     * confunden con nada de la mesa (el verde es "elige una", el rojo atacar y
+     * los objetivos). El naranja, porque es el de Arena, aunque se cruza con
+     * el plan de "Auto" mientras pagas (que tambien es naranja). Las
+     * claves de texto, en el mismo orden ({@code settings.actionableColor.*}).
+     */
+    public static final String[] ACTIONABLE_COLORS = {"#66CCFF", "#FFE14D", "#FF9A2E", "#FFFFFF", "#FF6FD8", "#B8FF3C"};
+    public static final String[] ACTIONABLE_COLOR_KEYS = {"blue", "yellow", "orange", "white", "pink", "lime"};
+
+    /**
+     * EL COLOR PERSONALIZADO (Discord, 26-10-2026: <i>"Does that let us pick
+     * our own colors from a palette?"</i>): el indice que va detras de los de
+     * la lista, y el color en {@code #RRGGBB} en esta otra clave. Puede
+     * coincidir con el verde de "elige una" o el rojo de atacar: es cosa de
+     * quien lo elige.
+     */
+    public static final int ACTIONABLE_CUSTOM_INDEX = ACTIONABLE_COLORS.length;
+    public static final String ACTIONABLE_CUSTOM = "actionableCustom";
+
+    public static int actionableColorIndex() {
+        return Math.max(0, Math.min(ACTIONABLE_CUSTOM_INDEX, getInt(ACTIONABLE_COLOR, 0)));
+    }
+
+    /** El color en {@code #RRGGBB}. */
+    public static String actionableColor() {
+        final int i = actionableColorIndex();
+        return i == ACTIONABLE_CUSTOM_INDEX ? actionableCustom() : ACTIONABLE_COLORS[i];
+    }
+
+    /** El personalizado, o el celeste si no hay ninguno valido guardado. */
+    public static String actionableCustom() {
+        final String hex = hexColor(get(ACTIONABLE_CUSTOM, ""));
+        return hex == null ? ACTIONABLE_COLORS[0] : hex;
+    }
+
+    /** Guarda el personalizado y lo deja elegido. Lo que no sea un color no se guarda. */
+    public static void setActionableCustom(final String color) {
+        final String hex = hexColor(color);
+        if (hex != null) {
+            set(ACTIONABLE_CUSTOM, hex);
+            setInt(ACTIONABLE_COLOR, ACTIONABLE_CUSTOM_INDEX);
+        }
+    }
+
+    /** {@code #RRGGBB} en mayusculas, o null. Acepta {@code RRGGBB}, {@code #RRGGBBAA} y {@code 0xRRGGBBAA}. */
+    public static String hexColor(final String s) {
+        if (s == null) {
+            return null;
+        }
+        String t = s.trim();
+        if (t.startsWith("0x") || t.startsWith("0X")) {
+            t = t.substring(2);
+        } else if (t.startsWith("#")) {
+            t = t.substring(1);
+        }
+        if (t.length() == 8) {
+            t = t.substring(0, 6);
+        }
+        if (!t.matches("[0-9A-Fa-f]{6}")) {
+            return null;
+        }
+        return "#" + t.toUpperCase(java.util.Locale.ROOT);
+    }
+
+    /**
      * Preguntar antes de salir de tu fase principal.
      *
      * <p>{@code 0} nunca · {@code 1} solo al ir al combate · {@code 2} en las
@@ -823,6 +983,33 @@ public final class NeoSettings {
      * en Ajustes y vuelve a como estaba.
      */
     public static final int CONFIRM_PHASE_DEFAULT = 2;
+
+    /**
+     * Cuanto se recuerda un "pasar esta habilidad" o un "siempre si / siempre
+     * no" del stack (Discord, 31-10-2026, con Sheoldred y Spiteful Visions:
+     * <i>"it's getting tiring having to click auto every match"</i>).
+     *
+     * <p>Es el {@code UI_AUTO_DECISION_MODE} de Forge, con sus cuatro valores
+     * ({@link #AUTO_DECISION_MODES}): esta carta, esta partida (lo de fabrica),
+     * hasta cerrar el juego y siempre. La memoria es del motor
+     * ({@code YieldController}): "siempre" la guarda el en
+     * {@code auto-yields.dat}. Aqui solo se elige, y se le pasa en memoria en
+     * {@code NeoGame.applyEnginePrefs}, como el resto. Android lo tiene desde
+     * su decision 152.
+     */
+    public static final String AUTO_DECISION = "autoDecisionMode";
+
+    /** Los cuatro, en el orden de los botones. */
+    public static final String[] AUTO_DECISION_MODES = {
+            forge.localinstance.properties.ForgeConstants.AUTO_DECISION_PER_CARD,
+            forge.localinstance.properties.ForgeConstants.AUTO_DECISION_PER_ABILITY,
+            forge.localinstance.properties.ForgeConstants.AUTO_DECISION_PER_ABILITY_SESSION,
+            forge.localinstance.properties.ForgeConstants.AUTO_DECISION_PER_ABILITY_INSTALL};
+
+    /** El elegido, como indice de {@link #AUTO_DECISION_MODES}: 1 de fabrica. */
+    public static int autoDecisionMode() {
+        return Math.max(0, Math.min(AUTO_DECISION_MODES.length - 1, getInt(AUTO_DECISION, 1)));
+    }
 
     /** Cuando preguntar antes de salir de la fase principal. */
     public static int confirmPhaseMode() {
@@ -1180,18 +1367,24 @@ public final class NeoSettings {
     }
 
     /**
-     * Al mejor de cuantas partidas se juega en este formato: 1 (lo de siempre)
-     * o 3 (Discord, 19-10-2026: <i>"there is no bo3 option, correct?"</i>). Lo
+     * Al mejor de cuantas partidas se juega en este formato: 1 (lo de siempre),
+     * 3 (Discord, 19-10-2026: <i>"there is no bo3 option, correct?"</i>) o 5
+     * (Discord, 01-11-2026: <i>"a Best-of-5 (first to 3 wins)"</i>). Lo
      * elige el boton PARTIDO de la pantalla de mazos y se recuerda por formato.
      * Con 3, el motor juega el partido entero y pide el banquillo entre
      * partidas donde el formato lo permite (no en Commander).
      */
     public static int bestOf(final forge.neo.match.NeoFormat format) {
-        return getInt(BEST_OF + "." + format.name(), 1) == 3 ? 3 : 1;
+        return validBestOf(getInt(BEST_OF + "." + format.name(), 1));
     }
 
     public static void setBestOf(final forge.neo.match.NeoFormat format, final int games) {
-        setInt(BEST_OF + "." + format.name(), games == 3 ? 3 : 1);
+        setInt(BEST_OF + "." + format.name(), validBestOf(games));
+    }
+
+    /** 1, 3 o 5; cualquier otra cosa, una partida. */
+    private static int validBestOf(final int games) {
+        return games == 3 || games == 5 ? games : 1;
     }
 
     private static final String BEST_OF = "bestOf";

@@ -108,6 +108,18 @@ public class LobbyScreen extends BorderPane
          * <p>Lo que toca es abrir el constructor para que montes el mazo con
          * el. El pool ya esta guardado cuando se llama.
          */
+        /**
+         * Montar un mazo NUEVO sin salir de la sala (el constructor, y al volver
+         * a la sala, el mazo guardado en {@code saved}). Sin implementar, el
+         * selector no ofrece el boton.
+         */
+        default boolean canBuildDeck() {
+            return false;
+        }
+
+        default void buildDeck(NeoFormat format, java.util.function.Consumer<Deck> saved) {
+        }
+
         default void poolArrived(forge.deck.Deck pool, boolean sealed) {
         }
     }
@@ -1626,6 +1638,21 @@ public class LobbyScreen extends BorderPane
                 !forge.neo.net.NeoNetEvent.isLimited(l) && f.isCommanderStyle()
                         ? () -> NeoLobby.generateDeck(f) : null);
         picker.setCollections(collections);
+        // CREAR O IMPORTAR SIN SALIR DE LA SALA (Discord, 24-10-2026). Salir
+        // de la sala te desconecta; esto abre el constructor por encima, y la
+        // conexion sigue (es la misma que sigue viva durante la partida). Al
+        // guardar y volver, ese mazo queda puesto en tu asiento. No en un
+        // evento de limitado: ahi el mazo sale del pool.
+        if (!forge.neo.net.NeoNetEvent.isLimited(l) && actions.canBuildDeck()) {
+            picker.setOnNewDeck(() -> {
+                overlay.hide();
+                actions.buildDeck(f, built -> {
+                    if (built != null && lobby != null && lobby.mayEdit(index)) {
+                        sendDeck(index, built);
+                    }
+                });
+            });
+        }
         overlay.setOnBackgroundClick(overlay::hide);
         overlay.show(picker);
     }
@@ -2043,6 +2070,8 @@ public class LobbyScreen extends BorderPane
      *
      * <p>No se activa jugando: solo con la bandera.
      */
+    private boolean swappedForTest;
+
     public void autoDriveForTest() {
         final javafx.animation.Timeline t = new javafx.animation.Timeline(
                 new javafx.animation.KeyFrame(javafx.util.Duration.seconds(1), e -> {
@@ -2056,12 +2085,31 @@ public class LobbyScreen extends BorderPane
                         if (s == null || s.getType() == LobbySlotType.OPEN || !isMe(l, i, s)) {
                             continue;
                         }
+                        // -Dneo.lobby.deckFileLater=true: el mazo del fichero
+                        // solo DESPUES de la primera partida (cambiar de mazo
+                        // entre partidas de la misma conexion).
+                        final String later = System.getProperty("neo.lobby.deckFile");
+                        if (later != null && Boolean.getBoolean("neo.lobby.deckFileLater")
+                                && forge.neo.match.NeoMatchUI.openedViewsForTest() == 1 && !swappedForTest
+                                && s.getDeck() != null && !limited) {
+                            swappedForTest = true;
+                            final Deck d = forge.deck.io.DeckSerializer.fromFile(new java.io.File(later));
+                            System.out.println("[lobby-auto] cambio de mazo: " + d.getName());
+                            sendDeck(i, d);
+                            return;
+                        }
                         if (s.getDeck() == null && NeoLobby.needsDeck(format)) {
                             // En limitado, el mazo montado con el pool (40+
                             // cartas: el pool en bruto no vale). Si aun no
                             // lo hay, se sigue: el "listo" no lo pide.
                             final List<Deck> mine = limited ? builtPools(l)
                                     : new ArrayList<>(format.decks());
+                            // -Dneo.lobby.deckFile=ruta.dck: ese mazo, que no
+                            // esta en tus datos (un mazo con compañero, p.ej.).
+                            final String file = System.getProperty("neo.lobby.deckFile");
+                            if (!limited && file != null && !Boolean.getBoolean("neo.lobby.deckFileLater")) {
+                                mine.add(0, forge.deck.io.DeckSerializer.fromFile(new java.io.File(file)));
+                            }
                             if (!mine.isEmpty()) {
                                 System.out.println("[lobby-auto] mi mazo: " + mine.get(0).getName());
                                 sendDeck(i, mine.get(0));

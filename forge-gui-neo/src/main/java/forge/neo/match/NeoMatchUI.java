@@ -655,12 +655,16 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
             // Lanzar desde el cementerio o el exilio: el visor de la zona deja
             // clicar lo que el motor dice que se puede lanzar desde ahi.
             table.setPlayableOutside(this::isPlayableOutside);
+            table.setTryOutside(this::mayTryOutside);
             // El visor de zonas ensenya cada carta solo si el motor lo permite:
             // la biblioteca es informacion oculta.
             table.setCardVisibility(this::mayView);
             // "Equipar" desde la carta ampliada. Ver equipLabel.
             table.setEquipAction(this::equipLabel, this::equipFromZoom);
             table.setOnCardDropped(this::onCardDropped);
+            // Las tierras que giraria "Auto", con el raton sobre una carta de
+            // la mano. Ver TapPreview.
+            table.setOnHandHover(this::previewPayment);
             // Cambiar de sitio una carta de la mano: el motor la mueve en su
             // zona, asi que el orden aguanta cada repintado y vale en red.
             table.setOnHandReorder((card, index) -> {
@@ -782,10 +786,26 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
                 }
             }
         }
+        // Y si no esta en la mesa, de tu mano: soltar un aura sobre una
+        // criatura (AuraDrop), "dr:Rancor>Grizzly Bears".
+        boolean fromHand = false;
+        if (source == null) {
+            final PlayerView me = localPlayerView();
+            final Iterable<CardView> hand = me == null ? null : live(me).getCards(ZoneType.Hand);
+            if (hand != null) {
+                for (final CardView c : hand) {
+                    if (c.getName().equalsIgnoreCase(sourceName)) {
+                        source = c;
+                        fromHand = true;
+                        break;
+                    }
+                }
+            }
+        }
         if (source == null || target == null) {
             return false;
         }
-        onCardDropped(source, false, target);
+        onCardDropped(source, fromHand, target);
         return true;
     }
 
@@ -1035,6 +1055,13 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
             return;
         }
 
+        // Apuntar a un permanente del rival con Ward: se pregunta antes, porque
+        // despues no se puede cambiar de objetivo (WardGuard).
+        if (askBeforeWardTarget(card)) {
+            clickTrace(card, "preguntar antes de apuntar a un ward");
+            return;
+        }
+
         // El toque que cerraria una eleccion de "elige N", con el ajuste
         // puesto: se pregunta antes de mandarlo (PickGuard).
         if (askBeforeLastPick(card)) {
@@ -1189,8 +1216,75 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
      */
     private CardView pendingBlocker;
 
+    /**
+     * La criatura sobre la que se solto un aura de la mano: la respuesta a la
+     * primera eleccion de objetivo que llegue (ver {@link AuraDrop}). Se olvida
+     * al contestarla, si sale el menu de habilidades, al volver a tener
+     * prioridad o pasados unos segundos.
+     */
+    private volatile CardView pendingAuraTarget;
+    private volatile long pendingAuraUntil;
+    private static final long AURA_DROP_WINDOW_MS = 15_000;
+
     /** El atacante al que bloquear, si se arrastro sobre uno; si no, el que marque el motor. */
     private CardView pendingBlockAttacker;
+
+    /**
+     * Ver {@link WardGuard}. Una vez por carta y por objetivo que se esta
+     * eligiendo: si dices que si, el siguiente toque a la misma no vuelve a
+     * preguntar (al quitarla y volver a ponerla, por ejemplo).
+     */
+    private boolean askBeforeWardTarget(final CardView card) {
+        if (table == null || !interactive() || finished.get()
+                || table.getOverlay().isShowing()
+                || !(pendingInput(getGameController()) instanceof forge.gamemodes.match.input.InputSelectTargets in)
+                || !isSelectable(card) || isMe(card.getController())) {
+            return false;
+        }
+        final String ward = WardGuard.wardOf(card);
+        if (ward == null) {
+            return false;
+        }
+        if (wardInput != in) {
+            wardInput = in;
+            wardAccepted.clear();
+        }
+        if (wardAccepted.contains(card.getId())) {
+            return false;
+        }
+        final String name = forge.neo.card.CardText.nameOf(card);
+        final AtomicBoolean answered = new AtomicBoolean();
+        final ConfirmDialog dialog = new ConfirmDialog(
+                NeoText.get("ward.ask.title", name, ward),
+                NeoText.get("ward.ask.text", ward),
+                List.of(NeoText.get("ward.ask.cancel"), NeoText.get("ward.ask.go")),
+                0,
+                index -> {
+                    if (!answered.compareAndSet(false, true)) {
+                        return;
+                    }
+                    table.getOverlay().hide();
+                    if (index != null && index == 1) {
+                        wardAccepted.add(card.getId());
+                        lastClicked = card;
+                        respondLater(() -> getGameController().selectCard(card, null, null));
+                    }
+                });
+        dialog.getStyleClass().add("phase-ask");
+        if (dialog.option(1) != null) {
+            dialog.option(1).getStyleClass().add("phase-ask-go");
+        }
+        table.getOverlay().show(dialog);
+        table.requestLayout();
+        return true;
+    }
+
+    /**
+     * Las cartas con Ward ya aceptadas como objetivo en la pregunta
+     * {@link #wardInput}; con otra pregunta se vacia. Solo el hilo de interfaz.
+     */
+    private final java.util.Set<Integer> wardAccepted = new java.util.HashSet<>();
+    private Object wardInput;
 
     private boolean askBeforeActivate(final CardView card) {
         if (table == null || !interactive() || finished.get()
@@ -1842,10 +1936,20 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
      * cualquier otro caso es solo dejarlo pasar.
      *
      * @return lo que hay que decirle al jugador, o null si no hay partida. Nunca
-     *     en silencio: esto se recuerda <b>entre partidas</b>, y una tecla pulsada
+     *     en silencio: esto puede recordarse <b>entre partidas</b> (Ajustes,
+     *     {@code NeoSettings.AUTO_DECISION}), y una tecla pulsada
      *     sin querer tiene que verse (y el mensaje dice donde se deshace).
      */
     public String autoYieldTop(final boolean yes) {
+        return autoYieldTop(Boolean.valueOf(yes));
+    }
+
+    /** Solo "pasar sola esta habilidad", sin si ni no: {@code NeoShortcuts.Action.AUTO_PASS_TOP}. */
+    public String autoPassTop() {
+        return autoYieldTop((Boolean) null);
+    }
+
+    private String autoYieldTop(final Boolean yes) {
         if (!interactive() || finished.get()) {
             return null;
         }
@@ -1855,7 +1959,7 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
         if (gc == null || top == null || !top.isAbility() || key == null || key.isEmpty()) {
             return NeoText.get("shortcuts.autoYield.none");
         }
-        final boolean decides = top.isOptionalTrigger() && isMe(top.getActivatingPlayer());
+        final boolean decides = yes != null && top.isOptionalTrigger() && isMe(top.getActivatingPlayer());
         if (decides) {
             gc.setTriggerDecision(key, yes ? AutoYieldStore.TriggerDecision.ACCEPT
                     : AutoYieldStore.TriggerDecision.DECLINE, abilityScope(gc));
@@ -2045,6 +2149,14 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
             return;
         }
         if (fromHand) {
+            // UN AURA SOLTADA SOBRE UNA CRIATURA (Discord, 24-10-2026: "Dragging
+            // auras from your hand onto a creature prompts the mana cost and then
+            // attaches to that chosen creature"). Se lanza igual que siempre, y
+            // cuando el motor pida el objetivo se le contesta con esa criatura
+            // (ver updateButtons). Solo auras, y solo sobre una criatura: soltada
+            // en otro sitio, o si la criatura no vale de objetivo, como siempre.
+            pendingAuraTarget = AuraDrop.creatureTarget(source, target);
+            pendingAuraUntil = System.currentTimeMillis() + AURA_DROP_WINDOW_MS;
             respondLater(() -> getGameController().selectCard(source, null, null));
             return;
         }
@@ -2134,6 +2246,22 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
             b.setGameView(getGameView());
             b.requestRefresh();
         }
+    }
+
+    /**
+     * EN RED, EL INVITADO REPINTA CON CADA PAQUETE DE CAMBIOS (Discord,
+     * 25-10-2026: flechas de ataque que no cuadran y cartas que salen vacias, solo
+     * en el invitado). Forge aplica cada paquete ({@code NetworkGuiGame.applyDelta})
+     * y luego llama a este enganche, que su comentario manda sobrescribir para
+     * refrescar. No lo haciamos: la mesa solo se repintaba cuando llegaba otra
+     * llamada (updateCards, showCombat...), y si el cambio llegaba DESPUES de la
+     * ultima — el combate declarado, una ficha nueva — se quedaba pintada la de
+     * antes hasta el siguiente aviso. {@code requestRefresh} agrupa, asi que no
+     * cuesta repintar de mas. Fuera de red no se llama nunca.
+     */
+    @Override
+    protected void afterDeltaApplied() {
+        pushToTable();
     }
 
     // ===============================================================
@@ -2613,6 +2741,29 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
         }
     }
 
+    /**
+     * EL "ESPERANDO A..." PEDIDO DESDE DOS HILOS A LA VEZ (Android, 28-10-2026:
+     * <i>"IllegalStateException: Task already scheduled or cancelled"</i>, al
+     * empezar la partida 3 de un Bo3, y la partida muerta).
+     *
+     * <p>{@code AbstractGuiGame.awaitNextInput} guarda la tarea en un campo y
+     * luego programa <b>el campo</b>, sin cerrojo. Y lo llaman dos hilos: el de
+     * interfaz al terminar una pregunta ({@code InputBase.setFinished}: el clic en
+     * "Quedarse la mano") y el de la partida, que en cuanto se suelta pasa solo
+     * las fases ({@code chooseSpellAbilityToPlay}). Si se cruzan, los dos
+     * programan la misma tarea, el {@code Timer} se niega y la excepcion se lleva
+     * el hilo de la partida. Uno detras de otro no pasa nada: el segundo deja el
+     * primer aviso pendiente y gana el suyo, que dice lo mismo.
+     */
+    private final Object awaitLock = new Object();
+
+    @Override
+    public void awaitNextInput() {
+        synchronized (awaitLock) {
+            super.awaitNextInput();
+        }
+    }
+
     private void finishIfGuest(final GameEvent event) {
         if (!(event instanceof forge.game.event.GameEventGameFinished)) {
             return;
@@ -2878,6 +3029,18 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
         final forge.neo.ui.TableScreen t = table;
         if (t == null || !forge.neo.card.CardNode.areAnimationsEnabled()) {
             return;
+        }
+        // La carta que entra en la mesa vuela desde donde estaba (Discord,
+        // 26-10-2026): de donde la soltaste, del stack, de tu mano o del
+        // retrato del rival. Va con las animaciones, sin ajuste propio (Ana).
+        if (event instanceof GameEventCardChangeZone move && move.card() != null && move.from() != null
+                && move.to() != null && move.to().zoneType() == ZoneType.Battlefield
+                && (move.from().zoneType() == ZoneType.Hand || move.from().zoneType() == ZoneType.Stack)) {
+            final CardView card = move.card();
+            final boolean fromStack = move.from().zoneType() == ZoneType.Stack;
+            final boolean mine = isMine(card);
+            final PlayerView owner = card.getController() != null ? card.getController() : card.getOwner();
+            runOnUi(() -> t.flyIn(card, fromStack, mine, owner));
         }
         // Juntas, nunca una tarea por aviso: ver CardPulses (una cascada de
         // contadores dejo el juego sin memoria).
@@ -3214,7 +3377,7 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
             table.getPromptBanner().showAlert(text, NeoText.get("banner.understood"), () -> {
                 table.getPromptBanner().hide();
                 done.accept(Boolean.TRUE);
-            });
+            }, forge.neo.NeoSettings.getInt(forge.neo.NeoSettings.NEWS_AUTOCLOSE, 0));
             table.requestLayout();
         }, Boolean.TRUE);
         return true;
@@ -3764,6 +3927,9 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
      */
     @Override
     public boolean mayView(final CardView c) {
+        if (libraryOpenAfterGame(c)) {
+            return true;
+        }
         final PlayerView f = front;
         // LA MANO DE TU ALIADO, a la vista (Discord, 24-10-2026, en red: "The
         // ability to view your ally's hand"). Por equipos se juega asi en la
@@ -3787,6 +3953,26 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
             return true;
         }
         return c.canBeShownToAny(java.util.Collections.singletonList(live(f)));
+    }
+
+    /**
+     * <b>Tu biblioteca, boca arriba al acabar</b> (Discord, 30-10-2026: <i>"View
+     * Library after the game is over by going to View Battlefield and clicking
+     * your Library (Just to see what you'd draw next)"</i>). Con la partida
+     * terminada ya no es informacion oculta: «Ver la mesa» y clic en tu
+     * biblioteca, en orden, la de arriba primero. Solo la tuya, y no en red
+     * de invitado: ahi el motor no te manda sus cartas.
+     */
+    private boolean libraryOpenAfterGame(final CardView c) {
+        if (c == null || c.getZone() != forge.game.zone.ZoneType.Library) {
+            return false;
+        }
+        final GameView gv = getGameView();
+        if (gv == null || !gv.isGameOver() || isNetGuest()) {
+            return false;
+        }
+        final PlayerView me = localPlayerView();
+        return me != null && me.equals(c.getOwner());
     }
 
     @Override
@@ -3844,6 +4030,52 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
     }
 
     /**
+     * Si una carta de fuera se puede INTENTAR jugar aunque no brille: la tuya,
+     * boca arriba, en tu exilio o tu cementerio, con la partida en marcha.
+     * Decide el motor al clicar (ZoneViewer.letTry; Discord, 31-10-2026).
+     */
+    public boolean mayTryOutside(final CardView card) {
+        if (card == null || !interactive() || finished.get() || card.isFaceDown()) {
+            return false;
+        }
+        final forge.game.zone.ZoneType zone = card.getZone();
+        if (zone != forge.game.zone.ZoneType.Exile && zone != forge.game.zone.ZoneType.Graveyard) {
+            return false;
+        }
+        final PlayerView me = localPlayer();
+        final boolean mine = me != null && card.getOwner() != null && card.getOwner().getId() == me.getId();
+        if (mine && !isPlayableOutside(card)) {
+            explainNotPlayable(card, me);
+        }
+        return mine;
+    }
+
+    /**
+     * Por que una carta tuya de fuera no brilla, al registro: para el dia que
+     * vuelva a pasar lo de "ya no puedo jugar nada del exilio" (Discord,
+     * 31-10-2026), que aqui no se ha reproducido.
+     */
+    private void explainNotPlayable(final CardView card, final PlayerView me) {
+        try {
+            boolean listed = false;
+            final var flash = me.getFlashback();
+            if (flash != null) {
+                for (final CardView cv : flash) {
+                    listed |= cv != null && cv.getId() == card.getId();
+                }
+            }
+            final IGameController gc = getGameController();
+            final Object input = gc instanceof forge.player.PlayerControllerHuman h
+                    ? h.getInputQueue().getInput() : null;
+            log("fuera, sin brillo: %s en %s | en la lista del motor: %s | el motor espera: %s",
+                    card.getName(), card.getZone(), listed,
+                    input == null ? "-" : input.getClass().getSimpleName());
+        } catch (final RuntimeException e) {
+            // Es solo el registro.
+        }
+    }
+
+    /**
      * Si esta carta del cementerio se puede lanzar ya con <b>Caos</b> (Mayhem,
      * de SPM): <i>"puedes lanzarla desde tu cementerio si la descartaste este
      * turno"</i> — o con <b>Armonizar</b> (Harmonize, TDM) o "Beam me up", que
@@ -3895,6 +4127,7 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
         if (!(getGameController() instanceof forge.player.PlayerControllerHuman human)
                 || !(human.getInputQueue().getInput()
                         instanceof forge.gamemodes.match.input.InputPassPriority)) {
+            recheckOutsideLater();
             return false;
         }
         try {
@@ -3939,6 +4172,36 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
      * arrastre (que no es un clic) funcionando.
      */
     private volatile Thread probing;
+
+    /**
+     * UN REPASO MAS DEL BRILLO, por si la prioridad llega despues de pintar
+     * (Discord, 31-10-2026: <i>"after playing another card the lotus is actually
+     * shown correctly"</i>, una carta de Meria en el exilio que no brillaba).
+     * El repintado va agrupado y se hace luego, en el hilo de interfaz: si justo
+     * entonces el motor aun no esta en {@code InputPassPriority} (resolviendo los
+     * disparos de una tormenta de artefactos), {@link #castableNow} dice que no y
+     * nada vuelve a preguntar hasta la siguiente accion. Se mira otra vez a los
+     * 400 ms, y solo se repinta si ya tienes la prioridad: asi no hay bucle
+     * (repintar con la prioridad no vuelve a programar nada) y en el turno del
+     * rival el repaso se tira sin repintar.
+     */
+    private void recheckOutsideLater() {
+        if (recheckPending) {
+            return;
+        }
+        recheckPending = true;
+        java.util.concurrent.CompletableFuture.delayedExecutor(400, java.util.concurrent.TimeUnit.MILLISECONDS)
+                .execute(() -> {
+                    recheckPending = false;
+                    if (!finished.get() && getGameController() instanceof forge.player.PlayerControllerHuman h
+                            && h.getInputQueue().getInput()
+                                    instanceof forge.gamemodes.match.input.InputPassPriority) {
+                        pushToTable();
+                    }
+                });
+    }
+
+    private volatile boolean recheckPending;
 
     boolean isMayhemCastable(final CardView card) {
         final GameView gv = getGameView();
@@ -4097,39 +4360,43 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
     }
 
     /**
-     * Cada revelacion, ademas de lo que ya hace Forge (el monton de
-     * {@code GameView.getRevealedCollection}), al registro: {@link RevealLog}
-     * (Discord, 20-10-2026: "show the reveal card in the log").
-     */
-    @Override
-    public void updateRevealedCards(final forge.trackable.TrackableCollection<CardView> collection) {
-        final GameView gv = getGameView();
-        if (gv != null && collection != null) {
-            RevealLog.note(gv.getGameLog(), new java.util.ArrayList<>(collection));
-        }
-        super.updateRevealedCards(collection);
-    }
-
-    /**
-     * Cartas reveladas para la pregunta en curso (la mano de otro), hasta
-     * {@link #hideRevealedCards}. Ver {@code TableScreen.showRevealed}: sin
-     * esto, en red salia el OK de "has visto las cartas" sin ninguna carta.
+     * Cartas reveladas, hasta {@link #hideRevealedCards}. Desde Forge #12503
+     * (30-10-2026) llega en CADA revelacion, y es por donde se apuntan al
+     * registro: {@link RevealLog} (Discord, 20-10-2026: "show the reveal card
+     * in the log"; antes iba por {@code updateRevealedCards}, que ya no existe).
+     *
+     * <p>En la mesa se ensenyan para la pregunta en curso (la mano de otro, que
+     * se contesta con el OK): ver {@code TableScreen.showRevealed}; sin esto, en
+     * red salia el OK de "has visto las cartas" sin ninguna carta. Si detras
+     * viene el dialogo de siempre ({@link #reveal}), las quita el: si no, la
+     * misma revelacion saldria dos veces.
      */
     @Override
     public void showRevealedCards(final Iterable<CardView> cards) {
-        if (!interactive() || cards == null) {
+        if (cards == null) {
             return;
         }
         final List<CardView> list = new ArrayList<>();
         for (final CardView c : cards) {
             list.add(c);
         }
-        if (list.isEmpty()) {
+        final GameView gv = getGameView();
+        if (gv != null && !list.isEmpty()) {
+            RevealLog.note(gv.getGameLog(), list);
+        }
+        if (!interactive() || list.isEmpty()) {
             return;
         }
         final PlayerView owner = list.get(0).getOwner();
         trace("revelado sin dialogo: %d cartas de %s", list.size(), nameOf(owner));
         uiRunLater(() -> table.showRevealed(owner, list));
+    }
+
+    /** El dialogo de "mira lo revelado": se lleva lo que {@link #showRevealedCards} puso en la mesa. */
+    @Override
+    public <T> void reveal(final String message, final List<T> items) {
+        hideRevealedCards();
+        super.reveal(message, items);
     }
 
     @Override
@@ -4166,8 +4433,17 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
         pushToTable();
     }
 
+    /** Solo pruebas: cuantas partidas se han abierto en este proceso. */
+    private static final java.util.concurrent.atomic.AtomicInteger OPENED_VIEWS =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    public static int openedViewsForTest() {
+        return OPENED_VIEWS.get();
+    }
+
     @Override
     public void openView(final TrackableCollection<PlayerView> myPlayers) {
+        OPENED_VIEWS.incrementAndGet();
         // Los ajustes que el motor necesita para que esta interfaz funcione,
         // AQUI, que es por donde pasan TODAS las partidas.
         //
@@ -4188,10 +4464,25 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
         // aqui, por lo mismo. Una repeticion no se cuenta.
         if (ending != Ending.REPLAY && getGameView() != null) {
             GameStats.attach(getGameView().getGame());
+            // Y tu mano en el registro cada turno, si lo pides (HandLog).
+            HandLog.attach(getGameView().getGame());
         }
         // "Le afecta" en la ampliacion y al pasar el raton (Discord,
         // 23-10-2026): se lee de ESTA partida (null en el invitado en red).
         forge.neo.card.AffectedBy.setGame(getGameView() == null ? null : getGameView().getGame());
+        // Los colores de Cryptic Spires, que el motor solo le pregunta a la IA
+        // (itch.io, 27-10-2026). Ver CircledColors.
+        if (ending != Ending.REPLAY && getGameView() != null) {
+            CircledColors.watch(getGameView().getGame());
+        }
+        // En una mesa de cuatro de Ascenso, si caes se acaba la partida: Forge
+        // la seguiria entre las IA. Ver AscentTableEnd. Y en las de la Quest
+        // (el Coliseo y el campeonato de Commander), donde caer ya es perder y
+        // mirar a las IA no da nada (Discord, 30-10-2026: "when I got 3rd place I
+        // don't want to sit there and watch the bots playing").
+        if ((ending == Ending.ASCENT || ending == Ending.QUEST) && getGameView() != null) {
+            forge.neo.ascent.AscentTableEnd.watch(getGameView().getGame());
+        }
         if (mode == Mode.HUMAN) {
             // Una repeticion no es una partida: ni preferencias del motor ni
             // registro detallado (abrirlo rota detailed-game.log y se llevaba
@@ -4234,6 +4525,15 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
         // El aviso de "el motor se ha muerto" es de un solo uso: si no se
         // rearma aqui, la segunda partida se rompe en silencio.
         forge.neo.platform.NeoGuiBase.clearEngineCrash();
+        // Las repeticiones de Forge cuelgan un forwarder de la cola del humano
+        // que no se puede vaciar desde el hilo de interfaz (ForwarderGuard).
+        if (myPlayers != null) {
+            for (final PlayerView pv : myPlayers) {
+                if (getGameController(pv) instanceof forge.player.PlayerControllerHuman human) {
+                    ForwarderGuard.guard(human.getInputQueue());
+                }
+            }
+        }
         lastPhase = null;
         lastTurn = -1;
         log("Game opened. Local seats: %s",
@@ -4482,6 +4782,10 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
         // mira el vigilante de "salir" para saber si la partida se cerro de
         // verdad.
         final boolean first = closeNotified.compareAndSet(false, true);
+        if (Boolean.getBoolean("neo.trace.choices")) {
+            System.out.println("[red] afterGameEnd: primero=" + first + " pantalla final=" + gameOverShowing
+                    + " finishGame=" + finishGameCalled);
+        }
         if (first && (ending == Ending.NET || ending == Ending.REPLAY) && gameOverShowing) {
             // En red la partida la cierra el PRIMERO que contesta: si el
             // anfitrion pulsa "volver a la sala" al momento, al invitado se le
@@ -4546,6 +4850,26 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
             }
             log("local seats:%s | local won: %s (by the game: %s) | game %d", seats, localPlayerWon(),
                     localWonFromGame(), gv.getNumPlayedGamesInMatch() + 1);
+        }
+        // -Dneo.over.library=true: al acabar, abre tu biblioteca (en
+        // cualquier modo, tambien el piloto automatico), que al
+        // acabar ya se ve boca arriba (libraryOpenAfterGame). Para capturarlo.
+        if (Boolean.getBoolean("neo.over.library")) {
+            final PlayerView me = localPlayerView();
+            final var library = me == null ? null : me.getCards(forge.game.zone.ZoneType.Library);
+            if (library != null) {
+                int n = 0;
+                for (final CardView cv : library) {
+                    if (n++ == 5) {
+                        break;
+                    }
+                    System.out.println("[over.library] " + n + ": " + cv.getName() + " | visible=" + mayView(cv));
+                }
+            }
+            javafx.application.Platform.runLater(() -> {
+                table.getOverlay().setPeeking(true);
+                table.showZone(me, forge.game.zone.ZoneType.Library);
+            });
         }
 
         // Al acabar la partida, Forge espera a que el jugador decida que hacer
@@ -4615,6 +4939,11 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
      *
      * @return si se ha ensenyado (si no, quien llama tiene que cerrar el match)
      */
+    /** El cuadro de fin, como empate si lo es. Ver {@link GameOverScreen#asDraw}. */
+    private static GameOverScreen withDraw(final GameOverScreen screen, final boolean draw) {
+        return draw ? screen.asDraw() : screen;
+    }
+
     private boolean showGameOverScreen(final boolean won) {
         if (mode != Mode.HUMAN || table == null) {
             return false;
@@ -4633,6 +4962,11 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
                                 + " " + (winningTeam + 1)
                         : gv.getWinningPlayerName();
         final int turns = gv == null ? 0 : gv.getTurn();
+        // EMPATE: la misma regla que Forge (ViewWinLose.composeTitle): sin
+        // ganador ni equipo ganador. Vale tambien en el invitado, que solo tiene
+        // la GameView.
+        final boolean draw = gv != null && winningTeam < 0
+                && (gv.getWinningPlayerName() == null || gv.getWinningPlayerName().isBlank());
         // En red siempre es la ultima: NetHostedMatch juega partidas sueltas.
         // Y en el invitado isMatchOver() es una copia por deltas que puede
         // llegar DESPUES del final (ver finishGame): fiarse de ella ofreceria
@@ -4646,7 +4980,12 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
         final int gameNumber = gv == null ? 0 : gv.getNumPlayedGamesInMatch() + 1;
         gameOverShowing = true;
         final boolean hotSeatOver = hotSeat();
-        ui.runLater(() -> table.getOverlay().show(lookButtons(gv, new GameOverScreen(
+        // UN RESPIRO ANTES DEL CUADRO (Discord, metior, 28-10-2026: *"lingering on
+        // the life total for a second or 2 before fading in the 'You win' like in
+        // MTG Arena"*): el ultimo golpe y la vida a 0 se ven, y el cuadro entra
+        // fundido. Sin camara lenta ni temblor: las animaciones de la mesa son
+        // cortas y explican algo. -Dneo.gameOver.breathMs=0 lo quita (capturas).
+        ui.runLater(() -> later(GAME_OVER_BREATH_MS, () -> showFaded(lookButtons(gv, withDraw(new GameOverScreen(
                 won, winner, turns, ending, matchOver, gameNumber, totalGames, hotSeatOver,
                 decision -> {
                     table.getOverlay().hide();
@@ -4684,8 +5023,33 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
                             ? Exit.RESTART : Exit.MENU;
                     respondLater(() ->
                             getGameController().nextGameDecision(NextGameDecision.QUIT));
-                }))));
+                }), draw)))));
         return true;
+    }
+
+    /** Lo que se queda la mesa a la vista antes del cuadro de fin de partida. */
+    private static final long GAME_OVER_BREATH_MS = Long.getLong("neo.gameOver.breathMs", 1500L);
+
+    /** Ejecuta eso dentro de {@code ms} en el hilo de JavaFX (ya en el); 0 = ahora. */
+    private static void later(final long ms, final Runnable what) {
+        if (ms <= 0) {
+            what.run();
+            return;
+        }
+        final javafx.animation.PauseTransition wait =
+                new javafx.animation.PauseTransition(javafx.util.Duration.millis(ms));
+        wait.setOnFinished(e -> what.run());
+        wait.play();
+    }
+
+    /** El cuadro del final, entrando fundido (250 ms). */
+    private void showFaded(final GameOverScreen screen) {
+        table.getOverlay().show(screen);
+        screen.setOpacity(0);
+        final javafx.animation.FadeTransition fade =
+                new javafx.animation.FadeTransition(javafx.util.Duration.millis(250), screen);
+        fade.setToValue(1);
+        fade.play();
     }
 
     /**
@@ -4776,6 +5140,21 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
             return fromGame;
         }
         if (!hasLocalPlayers()) {
+            return false;
+        }
+        // El INVITADO en red no tiene la partida (fromGame null), y el "ha
+        // perdido" de su asiento le llega por deltas, a veces DESPUES del final:
+        // perdia y le salia "HAS GANADO" con "gana Ana" debajo. El nombre del
+        // ganador si llega a tiempo (es lo que pinta esa misma pantalla), asi
+        // que se le pregunta a el. Por equipos sigue mandando lo de abajo.
+        final GameView over = getGameView();
+        final String winnerName = over == null ? null : over.getWinningPlayerName();
+        if (fromGame == null && winnerName != null && NeoTeams.winningTeam(over) < 0) {
+            for (final PlayerView p : getLocalPlayers()) {
+                if (winnerName.equals(live(p).getName())) {
+                    return true;
+                }
+            }
             return false;
         }
         for (final PlayerView p : getLocalPlayers()) {
@@ -5483,6 +5862,13 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
         if (payingMana || isSelecting() || getSelectionMax() > 0 || topOfStack() != null) {
             return false;
         }
+        // Si ya has jugado algo en esta fase principal, pasar es a proposito:
+        // la pregunta es para no saltartela entera sin querer (Discord,
+        // 28-10-2026: "only ask if you played no cards in main1").
+        if (getGameController() instanceof forge.player.PlayerControllerHuman human
+                && MainPhaseActivity.playedSomething(human.getPlayer())) {
+            return false;
+        }
         final String prompt = lastPrompt;
         if (prompt == null || prompt.isBlank() || !isRoutinePriorityPrompt(prompt)) {
             return false;
@@ -5827,6 +6213,20 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
             replayButtons(okLabel, cancelLabel, okEnabled, cancelEnabled);
             return;
         }
+        // Una pregunta nueva (el pago, sin ir mas lejos): la prevision de la
+        // mano ya no vale, y el pago trae la suya.
+        if (!tapPreviewIds.isEmpty()) {
+            tapPreviewIds = java.util.Set.of();
+            pushActionable();
+        }
+        if (costHintId != -1) {
+            costHintId = -1;
+            runOnUi(() -> table.setHandCostHint(-1));
+        }
+        if (Boolean.getBoolean("neo.trace.choices")) {
+            System.out.println("[botones] " + okLabel + "/" + cancelLabel + " " + okEnabled + "/" + cancelEnabled
+                    + " de " + (owner == null ? "?" : owner.getName() + "#" + owner.getId()));
+        }
         // Los botones de una pregunta nueva, antes que su seleccion: se aparcan
         // hasta que llegue (ver earlyButtons).
         final Object pending = pendingInput(getGameController());
@@ -5873,6 +6273,25 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
                     && pruneView.getPhase() != PhaseType.COMBAT_DECLARE_BLOCKERS) {
                 pendingBlocker = null;
                 pendingBlockAttacker = null;
+            }
+        }
+        // El aura soltada sobre una criatura: si lo que se pregunta ahora es su
+        // objetivo y esa criatura vale, se elige sola (ver AuraDrop).
+        final CardView auraOn = pendingAuraTarget;
+        if (auraOn != null) {
+            final Object in = pendingInput(getGameController());
+            // La prioridad de vuelta = el lanzamiento ya acabo (o se cancelo).
+            // Con un segundo de margen: justo al soltar aun puede llegar un
+            // refresco de la prioridad de ANTES de empezar a lanzarla.
+            if (System.currentTimeMillis() > pendingAuraUntil
+                    || in instanceof forge.gamemodes.match.input.InputPassPriority
+                    && System.currentTimeMillis() > pendingAuraUntil - AURA_DROP_WINDOW_MS + 1000) {
+                pendingAuraTarget = null;
+            } else if (in instanceof forge.gamemodes.match.input.InputSelectTargets
+                    && AuraDrop.contains(selectables, auraOn)) {
+                pendingAuraTarget = null;
+                trace("aura soltada: objetivo %s", auraOn.getName());
+                respondLater(() -> getGameController().selectCard(auraOn, null, null));
             }
         }
         // Mientras se REPRODUCE una macro, los botones como en el Forge de
@@ -5944,8 +6363,12 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
             if (optionalPayment) {
                 noteOptionalPayment();
             }
+            final Object payInput = payingMana ? pendingInput(getGameController()) : null;
             if (payingMana && okEnabled && autoPayMana && !optionalPayment
+                    && (payInput == null || payInput != autoPayHeldFor)
                     && autoPayPresses.incrementAndGet() <= MAX_AUTO_PAY_PRESSES) {
+                // Por si hay que pararse (autoPressOrHold): los botones de este pago.
+                heldButtons = new Object[] {owner, okLabel, cancelLabel, okEnabled, cancelEnabled, focusOk};
                 // Antes de soltarle el "Auto" al motor: apagar el rastreo de
                 // cartas accionables. Ver setActionableScans().
                 setActionableScans(false);
@@ -6017,6 +6440,10 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
                         }
                         // Y antes de no bloquear con nada, si se ha pedido.
                         if (confirmNoBlockers()) {
+                            return;
+                        }
+                        // Y antes de que "Auto" sacrifique una criatura tuya.
+                        if (confirmAutoSacrifice()) {
                             return;
                         }
                         // Solo el OK de PASAR PRIORIDAD: es el que se da en
@@ -6417,7 +6844,7 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
         if (!on) {
             // Lo que hubiera resaltado deja de tener sentido: durante el pago
             // automatico no se toca nada a mano.
-            clearWeaklySelectable();
+            setSelection(getSelection().withActionable(java.util.List.of()));
         } else {
             republishActionables();
         }
@@ -6450,7 +6877,8 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
         }
         try {
             if (human.getInputQueue().getInput() instanceof forge.gamemodes.match.input.InputPassPriority) {
-                human.pushActionableCards(false);
+                // Desde Forge #12414 lo resaltado viaja en la seleccion.
+                setSelection(getSelection().withActionable(human.getActionableCards(false, null)));
                 trace("resaltados: vuelven tras el pago");
             }
         } catch (final RuntimeException e) {
@@ -6474,7 +6902,7 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
      * boton se quedaba gris sin explicar nada</b>, y un boton gris se lee como
      * "esto no se puede hacer" cuando en realidad significa "esto no lo se
      * hacer yo; hazlo tu". Con las fuentes resaltadas (ver
-     * {@link #setWeaklySelectable}) hacerlo a mano es cuestion de clicar.
+     * {@link #actionableChanged}) hacerlo a mano es cuestion de clicar.
      *
      * <p><b>Por que con retardo.</b> La secuencia del motor pasa siempre por un
      * "Auto" apagado antes de encenderlo: {@code InputPayMana.showMessage} llama
@@ -6729,7 +7157,7 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
     private void pressAutoInAMoment() {
         final int mine = autoPayGen.get();
         if (AUTO_PAY_DELAY_MS <= 0) {
-            respondLater(() -> getGameController().selectButtonOk());
+            respondLater(this::autoPressOrHold);
             return;
         }
         // El reloj es el de Forge (un hilo "Delayed-N") y no un
@@ -6740,9 +7168,94 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
             if (autoPayGen.get() != mine || !payingMana || !autoPayMana) {
                 return;
             }
-            respondLater(() -> getGameController().selectButtonOk());
+            respondLater(this::autoPressOrHold);
         });
     }
+
+    /**
+     * El pago automatico pulsa "Auto"... salvo que "Auto" fuera a sacrificar
+     * otra carta tuya (Phyrexian Tower: ver {@link AutoPaySacrifice}). Entonces
+     * NO paga solo: lo dice en la barra y el pago se queda en tus manos — "Auto"
+     * sigue ahi, y si lo pulsas pregunta ({@link #confirmAutoSacrifice}).
+     */
+    private void autoPressOrHold() {
+        final Object input = pendingInput(getGameController());
+        final forge.game.card.Card culprit = AutoPaySacrifice.culprit(input);
+        // Con mana flotante y otras fuentes, elegir con que se paga es tuyo:
+        // "Auto" gastaria primero lo flotante (Discord, 25-10-2026). Ver
+        // FloatingManaChoice.
+        final boolean floating = culprit == null && FloatingManaChoice.applies(input);
+        // Y si se ha pedido que no gire criaturas (AutoPayCreatures).
+        final forge.game.card.Card creature = culprit == null && !floating
+                ? AutoPayCreatures.culprit(input) : null;
+        if (culprit == null && !floating && creature == null) {
+            getGameController().selectButtonOk();
+            return;
+        }
+        trace(floating ? "pago automatico parado: hay mana flotante"
+                : creature != null ? "pago automatico parado: giraria " + creature.getName()
+                : "pago automatico parado: " + culprit.getName() + " sacrificaria una carta");
+        // Este pago ya no se intenta solo, y sus botones (Auto / Cancelar) a la
+        // vista: hasta aqui no se habian pintado porque se iba a pagar solo.
+        autoPayHeldFor = pendingInput(getGameController());
+        final Object[] b = heldButtons;
+        if (b != null) {
+            updateButtons((PlayerView) b[0], (String) b[1], (String) b[2],
+                    (Boolean) b[3], (Boolean) b[4], (Boolean) b[5]);
+        }
+        setActionableScans(true);
+        if (table != null) {
+            table.getActionBar().setWarning(floating ? NeoText.get("mana.floating.held")
+                    : creature != null ? NeoText.get("mana.creatures.held",
+                            forge.neo.card.CardText.nameOf(creature.getView()))
+                    : NeoText.get("mana.autoSac.held",
+                            forge.neo.card.CardText.nameOf(culprit.getView())), false);
+        }
+    }
+
+    /**
+     * El boton "Auto" cuando el pago automatico de Forge sacrificaria otra carta
+     * tuya (Discord, 25-10-2026). Se pregunta, con "Pagar a mano" marcado: una
+     * criatura sacrificada no vuelve (principio 6).
+     *
+     * @return true si nos hemos quedado el clic para preguntar
+     */
+    private boolean confirmAutoSacrifice() {
+        if (!payingMana || table == null) {
+            return false;
+        }
+        final forge.game.card.Card culprit =
+                AutoPaySacrifice.culprit(pendingInput(getGameController()));
+        if (culprit == null) {
+            return false;
+        }
+        final String name = forge.neo.card.CardText.nameOf(culprit.getView());
+        final AtomicBoolean answered = new AtomicBoolean();
+        final ConfirmDialog dialog = new ConfirmDialog(
+                NeoText.get("mana.autoSac.title"),
+                NeoText.get("mana.autoSac.detail", name),
+                List.of(NeoText.get("mana.autoSac.manual"), NeoText.get("mana.autoSac.go")),
+                0,
+                index -> {
+                    if (!answered.compareAndSet(false, true)) {
+                        return;
+                    }
+                    table.getOverlay().hide();
+                    if (index != null && index == 1) {
+                        didDetail("pressed Auto, may sacrifice with " + name);
+                        respondLater(() -> getGameController().selectButtonOk());
+                    }
+                });
+        dialog.getStyleClass().add("phase-ask");
+        table.getOverlay().show(dialog);
+        table.requestLayout();
+        return true;
+    }
+
+    /** El pago en el que el pago automatico se ha parado (sacrificaria algo): no se reintenta. */
+    private volatile Object autoPayHeldFor;
+    /** Los botones del pago que se iba a pagar solo, por si hay que pararse. */
+    private volatile Object[] heldButtons;
 
     /** Generacion de la pulsacion de "Auto" que esta en el aire. */
     private final AtomicInteger autoPayGen = new AtomicInteger();
@@ -6777,6 +7290,7 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
     public void setSelection(final forge.gamemodes.match.Selection selection) {
         final forge.gamemodes.match.Selection prev = getSelection();
         super.setSelection(selection);
+        actionableChanged();
         if (!prev.cards().equals(selection.cards())) {
             if (selection.cards().isEmpty()) {
                 selectionEnded();
@@ -7659,13 +8173,19 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
     }
 
     /** @param note una linea de ayuda bajo el titulo, o null (ver {@link #orderHint}) */
-    private <T> List<T> askChoice(final String title, final List<T> options,
+    private <T> List<T> askChoice(final String title, final List<T> asked,
                                   final int min, final int max,
                                   final FSerializableFunction<T, String> display,
                                   final List<TriggerSubject.Subject> about,
                                   final boolean ordered, final String note) {
+        // En red, las cartas de ESTA partida: el invitado podia recibir la de la
+        // anterior con el mismo numero (ver GuestCards).
+        final List<T> options = forge.neo.net.GuestCards.fresh(asked, getGameView());
         if (options == null || options.isEmpty()) {
             return new ArrayList<>();
+        }
+        if (Boolean.getBoolean("neo.trace.choices")) {
+            System.out.println("[eleccion] " + title + " -> " + options);
         }
         // reveal() llega como getChoices(msg, -1, -1, items): no hay nada que
         // elegir, solo enseñar una lista. Se pasa tal cual al dialogo, que sabe
@@ -7905,6 +8425,16 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
     }
 
     /**
+     * Elegir un numero con lista corta y "Otro...". Si es la X de un hechizo,
+     * la lista llega hasta lo que puedes pagar en vez de hasta 9 (Discord,
+     * 25-10-2026): ver {@link AffordableX}. "Otro..." se queda.
+     */
+    @Override
+    public Integer getInteger(final String message, final int min, final int max, final int cutoff) {
+        return super.getInteger(message, min, max, AffordableX.cutoff(min, max, cutoff));
+    }
+
+    /**
      * Escribir algo: casi siempre <b>un numero</b>.
      *
      * <p><b>Devolver {@code initialInput} sin preguntar colgaba la partida
@@ -7973,31 +8503,31 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
      * El motor nos dice que cartas puedes usar, y hasta cual taparia el "Auto".
      *
      * <p><b>Esto llegaba y se tiraba.</b> {@code PlayerControllerHuman.
-     * pushActionableCards} recorre tus zonas y manda por aqui la lista de lo
-     * que puedes jugar o activar ahora mismo; durante un pago de mana esa lista
-     * es <b>exactamente tus fuentes de mana disponibles</b>. Y viene
-     * <b>pesada</b>: las cartas que el boton "Auto" iba a tapar van dos veces,
-     * asi que {@code getWeakSelectableStrength} vale 2 para ellas. O sea que el
-     * plan del motor se puede ENSENYAR antes de pulsar nada.
+     * getActionableCards} recorre tus zonas y saca la lista de lo que puedes
+     * jugar o activar ahora mismo; durante un pago de mana esa lista es
+     * <b>exactamente tus fuentes de mana disponibles</b>. Y viene <b>pesada</b>:
+     * las cartas que el boton "Auto" iba a tapar van dos veces, asi que
+     * {@code getActionableStrength} vale 2 para ellas. O sea que el plan del
+     * motor se puede ENSENYAR antes de pulsar nada.
      *
-     * <p>Nosotros ya poniamos {@code UI_SHOW_ACTIONABLE_HIGHLIGHTS} en true —
-     * o sea que el motor estaba haciendo el trabajo — y luego no lo pintabamos.
-     *
-     * <p>Es distinto de {@code setSelectables}: aquello es "el motor espera que
-     * elijas una de estas y no sigue hasta que lo hagas"; esto es "podrias".
+     * <p>Desde Forge #12414 (25-10-2026) llega dentro de la seleccion
+     * ({@code Selection.actionable}, ver {@link #setSelection}); antes tenia su
+     * propio par {@code setWeaklySelectable}/{@code clearWeaklySelectable}.
+     * Lo de {@link #setOverlooked} lo pone {@code SafeActions.Guarded} justo
+     * antes, en la misma llamada del prompt; una seleccion que llega SIN esa
+     * llamada (otro prompt, o el que acaba) lo borra, que es lo que hacia el
+     * {@code clearWeaklySelectable} de antes.
      */
-    @Override
-    public void setWeaklySelectable(final Iterable<CardView> cards) {
-        super.setWeaklySelectable(cards);
+    private void actionableChanged() {
+        if (!overlookedFresh) {
+            overlookedIds = java.util.Set.of();
+        }
+        overlookedFresh = false;
         pushActionable();
     }
 
-    @Override
-    public void clearWeaklySelectable() {
-        super.clearWeaklySelectable();
-        overlookedIds = java.util.Set.of();
-        pushActionable();
-    }
+    /** Si {@link #setOverlooked} acaba de llegar para la seleccion que viene. */
+    private volatile boolean overlookedFresh;
 
     /**
      * Lo que se puede lanzar pagando con artefactos o criaturas girados
@@ -8007,6 +8537,7 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
      */
     @Override
     public void setOverlooked(final Collection<CardView> cards) {
+        overlookedFresh = true;
         final java.util.Set<Integer> ids = new java.util.HashSet<>();
         for (final CardView cv : cards) {
             ids.add(cv.getId());
@@ -8019,6 +8550,39 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
     }
 
     private volatile java.util.Set<Integer> overlookedIds = java.util.Set.of();
+
+    /**
+     * Lo que giraria "Auto" para lanzar la carta de la mano bajo el raton
+     * (Discord, 29-10-2026; ver {@link TapPreview}). Se pinta como el plan del
+     * pago de Forge, fuerza 2, y se va al salir de la carta o en cuanto el
+     * motor pregunta otra cosa.
+     */
+    private volatile java.util.Set<Integer> tapPreviewIds = java.util.Set.of();
+
+    private void previewPayment(final CardView card) {
+        TapPreview.Preview p = null;
+        if (card != null && interactive() && !finished.get()
+                && getGameController() instanceof forge.player.PlayerControllerHuman human
+                && human.getInputQueue().getInput() instanceof forge.gamemodes.match.input.InputPassPriority) {
+            p = TapPreview.of(getGameView(), card);
+        }
+        final java.util.Set<Integer> ids = p == null ? java.util.Set.of() : p.ids();
+        // "Depende de lo que elijas" (X, escavar...): un rotulo en la carta, para
+        // que la falta de borde ambar no parezca "no hace falta girar nada".
+        final int hint = p != null && p.kind() == TapPreview.Kind.CHOICE ? card.getId() : -1;
+        if (hint != costHintId) {
+            costHintId = hint;
+            runOnUi(() -> table.setHandCostHint(hint));
+        }
+        if (ids.equals(tapPreviewIds)) {
+            return;
+        }
+        tapPreviewIds = ids;
+        pushActionable();
+    }
+
+    /** La carta de la mano con el rotulo de "depende de lo que elijas", o -1. */
+    private volatile int costHintId = -1;
 
     private void pushActionable() {
         if (verbose) {
@@ -8061,7 +8625,10 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
             return 0;
         }
         try {
-            final int engine = getWeakSelectableStrength(card);
+            if (tapPreviewIds.contains(card.getId())) {
+                return 2;
+            }
+            final int engine = getActionableStrength(card);
             if (engine > 0) {
                 return engine;
             }
@@ -8118,7 +8685,19 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
             // Y si no es un disparo, la carta que avisa setCard (War o Peace de
             // Archangel of Strife): con la carta delante se lee que hace cada
             // opcion. Si se eligen cartas, ya se ven ellas.
-            final List<TriggerSubject.Subject> about = subjectsFor(choices);
+            List<TriggerSubject.Subject> about = subjectsFor(choices);
+            // Y si tampoco avisa (una VOTACION: Plea for Power, Council's
+            // Judgment...), la carta que nombra el titulo con su numero:
+            // "Plea for Power (580) Vote:". Discord, 01-11-2026: "an easy way to
+            // know what the effect of each vote will be, perhaps display the
+            // card on the menu so it can be read".
+            if (about.isEmpty() && choices != null && !choices.isEmpty()
+                    && !(choices.get(0) instanceof CardView)) {
+                final CardView named = cardNamedIn(message);
+                if (named != null) {
+                    about = List.of(new TriggerSubject.Subject(named, null));
+                }
+            }
             return askChoice(TriggerSubject.titleOf(message), choices, min, max, display,
                     about, false, TriggerSubject.detailFor(choices, message));
         }
@@ -8307,6 +8886,11 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
                         actions.get(picked).run();
                     }
                 });
+        // Clicar fuera lo cierra, como cualquier consulta. Sin esto se quedaba
+        // con lo que hubiera dejado puesto el ultimo panel de esta capa — a
+        // veces nada, y entonces solo cerraba Escape (Discord, 27-10-2026:
+        // "right and left click don't close it ... I have to press esc").
+        table.getMenuOverlay().setOnBackgroundClick(table.getMenuOverlay()::hide);
         table.getMenuOverlay().show(menu);
     }
 
@@ -8424,6 +9008,9 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
                     return choices.get(at.get(0));
                 }
             }
+            // Un aura con mas de una forma de jugarla: el menu de siempre, y el
+            // objetivo lo elige el jugador (Ana: "mejor eso que cagarla").
+            pendingAuraTarget = null;
             final Integer picked = askUser(reply -> {
                 final AbilityMenu menu = new AbilityMenu(
                         hostCard, choices, table.zoomCardWidth() * 0.62, reply::accept);
@@ -8646,7 +9233,18 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
         if (option instanceof forge.game.card.CardFaceView face) {
             return forge.neo.card.CardText.nameOf(face);
         }
+        // Una habilidad de una carta TUYA boca abajo lleva su nombre real:
+        // con cuatro de Magar pegando a la vez, ordenar sus disparos era a
+        // ciegas. Ver FaceDownName.
+        if (option instanceof forge.game.spellability.SpellAbilityView sa) {
+            return forge.neo.card.FaceDownName.label(sa, NeoMatchUI::mayFlipHere);
+        }
         return String.valueOf(option);
+    }
+
+    /** Si quien tiene la mesa delante puede girar esta carta boca abajo (lo mismo que CardNode). */
+    public static boolean mayFlipHere(final CardView card) {
+        return card.canFaceDownBeShownToAny(forge.neo.ui.CardZoom.localViewers());
     }
 
     Map<forge.card.MagicColor.Color, Integer> askManaCombo(final CardView source, final forge.card.ColorSet options,
@@ -9056,6 +9654,48 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
         return about;
     }
 
+    /**
+     * La carta que un titulo del motor nombra con su numero ("Plea for Power
+     * (580) Vote:"): la fuente de algo del stack o una carta de la mesa con ese
+     * numero. Null si no hay numero o no esta a la vista.
+     */
+    private CardView cardNamedIn(final String title) {
+        final GameView gv = getGameView();
+        if (title == null || gv == null) {
+            return null;
+        }
+        final java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\((\\d+)\\)").matcher(title);
+        while (m.find()) {
+            final int id;
+            try {
+                id = Integer.parseInt(m.group(1));
+            } catch (final NumberFormatException e) {
+                continue;
+            }
+            if (gv.getStack() != null) {
+                for (final StackItemView si : gv.getStack()) {
+                    final CardView src = si.getSourceCard();
+                    if (src != null && src.getId() == id) {
+                        return src;
+                    }
+                }
+            }
+            if (gv.getPlayers() != null) {
+                for (final PlayerView p : gv.getPlayers()) {
+                    if (p.getBattlefield() == null) {
+                        continue;
+                    }
+                    for (final CardView c : p.getBattlefield()) {
+                        if (c.getId() == id) {
+                            return c;
+                        }
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
     /** La ultima carta que una pregunta habria ensenyado (sin jugador delante). Solo pruebas. */
     private volatile CardView lastShownSubject;
 
@@ -9394,6 +10034,15 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
         // pregunta: con eso se elige la lista.
         final boolean mine = player == null || isLocalPlayer(player);
         if ((mine ? stops : theirStops).contains(phase)) {
+            // Con parada ya tienes prioridad: solo se apunta lo que se puede
+            // lanzar desde fuera de la mano, para no parar luego por ello.
+            if (!forge.gui.FThreads.isGuiThread()
+                    && getGameController() instanceof forge.player.PlayerControllerHuman human) {
+                NewlyCastable.observe(human.getPlayer());
+                // Y cuanto llevabas al entrar en la fase principal, para no
+                // preguntar al dejarla si ya has jugado algo.
+                MainPhaseActivity.observe(human.getPlayer());
+            }
             return false;
         }
         // Una fase sin parada se salta... salvo que tengas algo que SOLO se puede
@@ -9402,7 +10051,10 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
         // pregunta antes de dar prioridad y el unico que puede leer la partida.
         return !(!forge.gui.FThreads.isGuiThread()
                 && getGameController() instanceof forge.player.PlayerControllerHuman human
-                && PhaseOnlyAbilities.worthStopping(human.getPlayer(), phase));
+                && (PhaseOnlyAbilities.worthStopping(human.getPlayer(), phase)
+                        // Y si acaba de aparecer algo que lanzar desde el
+                        // cementerio o el exilio (Ebondeath): una vez.
+                        || NewlyCastable.worthStopping(human.getPlayer())));
     }
 
     // ---------------------------------------------------------------
