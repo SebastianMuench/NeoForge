@@ -569,6 +569,17 @@ public class TableBinder {
     private final java.util.Map<String, java.util.Optional<javafx.scene.image.Image>> customFaces =
             new java.util.HashMap<>();
 
+    /** Las fundas importadas de los rivales, ya leidas: una por partida, como las caras. */
+    private final java.util.Map<String, java.util.Optional<javafx.scene.image.Image>> customSleeves =
+            new java.util.HashMap<>();
+
+    private javafx.scene.image.Image customSleeve(final String id) {
+        return customSleeves.computeIfAbsent(id, k -> {
+            final forge.neo.look.LookItem item = forge.neo.look.NeoLook.sleeveById(k);
+            return java.util.Optional.ofNullable(item == null ? null : item.image());
+        }).orElse(null);
+    }
+
     private javafx.scene.image.Image customFace(final String id) {
         return customFaces.computeIfAbsent(id, k -> {
             final forge.neo.look.LookItem item = forge.neo.look.NeoLook.avatarById(k);
@@ -590,6 +601,15 @@ public class TableBinder {
                 // La del MAZO con el que juegas, si lleva una; si no, la tuya
                 // de Personalizar. Ver NeoLook.sleeveInPlay().
                 return forge.neo.look.NeoLook.sleeveInPlay().image();
+            }
+            // Un rival con una funda importada (Personalizar -> Rivales): como
+            // su cara, el motor no sabe de ella y se busca por nombre.
+            final String custom = forge.neo.look.NeoPlayers.customSleeveOf(p.getName());
+            if (custom != null) {
+                final javafx.scene.image.Image image = customSleeve(custom);
+                if (image != null) {
+                    return image;
+                }
             }
             return forge.neo.look.NeoLook.builtInSleeve(p.getSleeveIndex()).image();
         } catch (final RuntimeException e) {
@@ -883,9 +903,17 @@ public class TableBinder {
                     mock != null ? mock[0] : ui == null ? 0 : RevealedHand.visible(p, ui::mayView),
                     mock != null ? mock[1] : ui == null ? 0 : RevealedHand.castable(p, ui::isPlayableOutside));
         }
+        // Tu biblioteca: si al acabar ya no existe por haber perdido, la de
+        // antes (NeoMatchUI.libraryToShow). Guardarla es una asignacion.
+        final NeoMatchUI libUi = matchUi;
+        if (!opponent && libUi != null) {
+            libUi.noteLibrary(p);
+        }
+        final int librarySize = !opponent && libUi != null
+                ? libUi.librarySizeToShow(p) : p.getZoneSize(ZoneType.Library);
         bar.setZones(
                 p.getZoneSize(ZoneType.Hand),
-                p.getZoneSize(ZoneType.Library),
+                librarySize,
                 p.getZoneSize(ZoneType.Graveyard),
                 p.getZoneSize(ZoneType.Exile),
                 p.getZoneSize(ZoneType.Command));
@@ -904,6 +932,10 @@ public class TableBinder {
         // Y si es el monarca o tiene la iniciativa: del rival no se veia (ver
         // PlayerBar.setTitles).
         bar.setTitles(PlayerTitles.of(p));
+        bar.setProtection(PlayerShield.of(p));
+        if (Boolean.getBoolean("neo.shield.debug")) {
+            System.out.println("[escudo] " + p.getName() + " palabras=" + p.getKeywords() + " -> " + PlayerShield.of(p));
+        }
         // Y cuantas ha robado este turno, si mas de una (Orcish Bowmasters y
         // compania: ver PlayerBar.setDrawnThisTurn).
         bar.setDrawnThisTurn(drawnThisTurn(p));
@@ -960,7 +992,7 @@ public class TableBinder {
             // Citadel y familia). Quien decide si se ve es el motor; aqui solo
             // se manda la de arriba y la mesa pregunta. Ver
             // TableScreen.setSelfLibraryPile.
-            table.setSelfLibraryPile(p.getZoneSize(ZoneType.Library), topOfLibrary(p));
+            table.setSelfLibraryPile(librarySize, topOfLibrary(libUi, p));
             table.setSelfZonePiles(p.getZoneSize(ZoneType.Graveyard),
                     p.getZoneSize(ZoneType.Exile),
                     hasPlayable(p, ZoneType.Graveyard), hasPlayable(p, ZoneType.Exile));
@@ -994,8 +1026,8 @@ public class TableBinder {
      * el motor no manda las cartas de esa zona — que es lo normal para un
      * rival — aqui no hay nada que devolver.
      */
-    private static CardView topOfLibrary(final PlayerView p) {
-        final var library = p == null ? null : p.getCards(ZoneType.Library);
+    private static CardView topOfLibrary(final NeoMatchUI ui, final PlayerView p) {
+        final var library = p == null ? null : ui != null ? ui.libraryToShow(p) : p.getCards(ZoneType.Library);
         if (library == null) {
             return null;
         }

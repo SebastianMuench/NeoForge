@@ -1,12 +1,14 @@
-**NeoForge para macOS 1.0.46 (beta).** El mismo número que en itch.io, en PC, Mac, Linux y Android.
+**NeoForge para macOS 1.0.48 (beta).** El mismo número que en itch.io, en PC, Mac, Linux y Android.
 
 Novedades:
-- **La carta que robas vuela** de tu biblioteca a la mano, boca abajo y dándose la vuelta, como en Arena.
-- **Entradas especiales** para 40 comandantes más (Galadriel, Urza, The Scarab God, Omnath, Cosmic Spider-Man…).
-- **Ascenso:** 14 reliquias nuevas y las primeras **malditas** (pegan más y cobran vida).
-- **Elegir mazmorra viendo las mazmorras**: el diálogo enseña sus cartas, no solo los nombres.
-- **Exportar un mazo lleva el banquillo**, con encabezados que leen Moxfield y Arena.
-- **Arreglos:** el stack ya no dice «gains hidden cardname», y la etiqueta del tipo elegido (Giant Slug) se va cuando se acaba el landwalk.
+- **Fuerza/resistencia como en las cartas de Magic** (ajuste, apagado de fábrica): la caja de la carta impresa, del color de la carta.
+- **Se ve qué le pasa a la carta también al elegir objetivo** (Swords to Plowshares: «exiliar»), con un tinte más suave, y se puede apagar.
+- **Símbolos de maná también en los textos del motor**: menús de habilidades, avisos de pago y diálogos.
+- **Costes con varias partes, una sola pregunta y antes de pagar nada** (Lion's Eye Diamond).
+- **La carta sin imagen** lleva el icono de su subtipo y el color de la carta, con marco dorado si es legendaria.
+- **Exportar el mazo con edición y número de coleccionista**, **hojas de pegatinas** de Unfinity y **mazo de Atracciones** en el constructor.
+- **Tu biblioteca al acabar, también si pierdes**, y **precios reales** en la tienda de la Quest.
+- **Arreglos:** Black Lotus ya no te pasa el turno, sin Arcane Signet ni Command Tower con un comandante incoloro, sobres Jumpstart de Avatar que salían vacíos, y rivales del Torneo y el Coliseo de la Quest de tus expansiones.
 
 Descarga el `.dmg` de tu Mac:
 

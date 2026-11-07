@@ -52,6 +52,10 @@ import javafx.scene.paint.Color;
  */
 public final class CardZoom {
 
+    /** Si "Ver el texto de la carta" se abre solo (lo ultimo que hizo el jugador). */
+    static final String PLAIN_TEXT_OPEN = "zoomPlainTextOpen";
+
+
     private CardZoom() {
     }
 
@@ -818,6 +822,21 @@ public final class CardZoom {
             final boolean show = !scroll.isVisible();
             scroll.setVisible(show);
             scroll.setManaged(show);
+            // Con los simbolos de mana de Forge, como el texto de la otra
+            // cara (ver plainTextBlock).
+            if (show && scroll.getContent() == body && forge.neo.card.ManaSymbols.enabled()
+                    && forge.neo.card.ManaSymbols.hasSymbols(body.getText())) {
+                // Primero el ScrollPane: hasta que crea su piel, la etiqueta no
+                // cuelga de la escena y su applyCss no ve la hoja de estilos:
+                // copiaba el NEGRO de fabrica al abrir la ampliacion con el texto
+                // ya desplegado (Discord, 08-11-2026).
+                scroll.applyCss();
+                body.applyCss();
+                final javafx.scene.text.TextFlow flow = new javafx.scene.text.TextFlow();
+                flow.setMaxWidth(width);
+                ManaIcons.fill(flow, body.getText(), body.getFont(), body.getTextFill());
+                scroll.setContent(flow);
+            }
             toggle.setText(NeoText.get(show ? "zoom.liveTextHide" : "zoom.liveTextShow"));
             e.consume();
         });
@@ -922,6 +941,7 @@ public final class CardZoom {
         scroll.setVisible(false);
         scroll.setManaged(false);
 
+        final boolean[] opening = {false};
         final javafx.scene.control.Button toggle =
                 new javafx.scene.control.Button(NeoText.get("zoom.plainTextShow"));
         toggle.getStyleClass().add("zoom-live-toggle");
@@ -930,12 +950,52 @@ public final class CardZoom {
             final boolean show = !scroll.isVisible();
             scroll.setVisible(show);
             scroll.setManaged(show);
+            // Con los simbolos de mana de Forge (itch.io, 06-11-2026): ya en la
+            // escena, la etiqueta sabe su letra y su color, y el TextFlow los
+            // copia. Una vez: luego ya es el TextFlow lo que se ensenya.
+            if (show && scroll.getContent() == body && forge.neo.card.ManaSymbols.enabled()
+                    && forge.neo.card.ManaSymbols.hasSymbols(body.getText())) {
+                // Primero el ScrollPane: hasta que crea su piel, la etiqueta no
+                // cuelga de la escena y su applyCss no ve la hoja de estilos:
+                // copiaba el NEGRO de fabrica al abrir la ampliacion con el texto
+                // ya desplegado (Discord, 08-11-2026).
+                scroll.applyCss();
+                body.applyCss();
+                final javafx.scene.text.TextFlow flow = new javafx.scene.text.TextFlow();
+                flow.setMaxWidth(width);
+                ManaIcons.fill(flow, body.getText(), body.getFont(), body.getTextFill());
+                scroll.setContent(flow);
+            }
             toggle.setText(NeoText.get(show ? "zoom.plainTextHide" : "zoom.plainTextShow"));
+            // Se recuerda (Discord, 07-11-2026: "add toggable option to show
+            // text by default"), como la vista de texto de Android: quien lo
+            // abre una vez lo tiene abierto en las siguientes.
+            if (!opening[0]) {
+                forge.neo.NeoSettings.setBool(PLAIN_TEXT_OPEN, show);
+                forge.neo.NeoSettings.save();
+            }
             e.consume();
         });
 
         final VBox box = new VBox(6, toggle, scroll);
         box.setAlignment(Pos.TOP_LEFT);
+        if (forge.neo.NeoSettings.getBool(PLAIN_TEXT_OPEN, false)) {
+            // Ya en la escena: el TextFlow con simbolos copia la letra del CSS.
+            box.sceneProperty().addListener(new javafx.beans.value.ChangeListener<>() {
+                @Override
+                public void changed(final javafx.beans.value.ObservableValue<? extends javafx.scene.Scene> o,
+                                    final javafx.scene.Scene was, final javafx.scene.Scene now) {
+                    if (now != null) {
+                        box.sceneProperty().removeListener(this);
+                        if (!scroll.isVisible()) {
+                            opening[0] = true;
+                            toggle.fire();
+                            opening[0] = false;
+                        }
+                    }
+                }
+            });
+        }
         return box;
     }
 
