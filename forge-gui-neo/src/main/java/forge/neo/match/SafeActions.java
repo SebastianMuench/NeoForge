@@ -336,22 +336,6 @@ public final class SafeActions {
             return sharedYields ? owner.getYieldController() : super.getYieldController();
         }
 
-        /**
-         * Mientras eliges objetivos, lo que la habilidad le va a HACER al
-         * objetivo, sacado de su efecto y no de su texto ({@link ChoiceAction#targetingStarted}).
-         * Todos los objetivos pasan por aqui: hechizos, disparos y habilidades
-         * ({@code SpellAbility.setupTargets}).
-         */
-        @Override
-        public boolean chooseTargetsFor(final SpellAbility currentAbility) {
-            ChoiceAction.targetingStarted(targetAction(currentAbility));
-            try {
-                return super.chooseTargetsFor(currentAbility);
-            } finally {
-                ChoiceAction.targetingEnded();
-            }
-        }
-
         /** DESTRUIR o EXILIAR si eso es lo que le pasa a lo que apuntas; si no, null. */
         static ChoiceAction targetAction(final SpellAbility sa) {
             try {
@@ -469,13 +453,24 @@ public final class SafeActions {
             activeTargetAbility = null;
         }
 
+        /**
+         * Mientras eliges objetivos, lo que la habilidad le va a HACER al
+         * objetivo, sacado de su efecto y no de su texto ({@link ChoiceAction#targetingStarted}).
+         * Todos los objetivos pasan por aqui: hechizos, disparos y habilidades
+         * ({@code SpellAbility.setupTargets}).
+         */
         @Override
         public boolean chooseTargetsFor(final SpellAbility sa) {
             final RepeatTargetChoice.Key key = beginTargetChoice(sa, false);
             boolean succeeded = false;
             try {
-                succeeded = super.chooseTargetsFor(sa);
-                return succeeded;
+                ChoiceAction.targetingStarted(targetAction(sa));
+                try {
+                    succeeded = super.chooseTargetsFor(sa);
+                    return succeeded;
+                } finally {
+                    ChoiceAction.targetingEnded();
+                }
             } finally {
                 finishTargetChoice(key, sa, succeeded);
             }
