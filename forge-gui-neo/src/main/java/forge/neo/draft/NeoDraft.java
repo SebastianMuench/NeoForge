@@ -226,6 +226,15 @@ public final class NeoDraft implements PackSource {
      *         producto
      */
     public static NeoDraft startCube(final String cubeName) {
+        return startCube(cubeName, false);
+    }
+
+    /**
+     * Igual, y con {@code commander} el cubo se draftea como Commander Draft
+     * ({@link CommanderCubeDraft}): los rivales buscan comandante y el evento
+     * sale con la marca, como uno de Commander Legends.
+     */
+    public static NeoDraft startCube(final String cubeName, final boolean commander) {
         forge.gamemodes.limited.CustomLimited match = null;
         for (final forge.gamemodes.limited.CustomLimited c : cubes()) {
             if (c.getName().equals(cubeName)) {
@@ -247,7 +256,8 @@ public final class NeoDraft implements PackSource {
             }
         });
         try {
-            final BoosterDraft d = BoosterDraft.createDraft(LimitedPoolType.Custom);
+            final BoosterDraft d = commander ? CommanderCubeDraft.create()
+                    : BoosterDraft.createDraft(LimitedPoolType.Custom);
             if (d == null) {
                 return null;
             }
@@ -433,6 +443,17 @@ public final class NeoDraft implements PackSource {
             if (side.count(card) > 0) {
                 side.remove(card, 1);
                 mine.getMain().add(card, 1);
+            }
+        }
+        // COMMANDER DRAFT, como Forge (CEditorDraftingProcess): los sobres de
+        // Commander Legends y compania ya se draftean "de dos en dos" y los
+        // rivales montan mazo de Commander; el humano lleva la marca y su
+        // comandante gratis, que es lo que lee DraftDeckContext y la partida.
+        if (draft instanceof forge.gamemodes.limited.BoosterDraft bd && bd.isCommanderDraft()) {
+            mine.getTags().add(CommanderDraft.TAG);
+            final String free = bd.getFreeCommanderName();
+            if (free != null && !free.isEmpty()) {
+                mine.getTags().add(CommanderDraft.FREE_TAG + free);
             }
         }
         final DeckGroup group = new DeckGroup(name);

@@ -337,6 +337,50 @@ public final class SafeActions {
         }
 
         /**
+         * Mientras eliges objetivos, lo que la habilidad le va a HACER al
+         * objetivo, sacado de su efecto y no de su texto ({@link ChoiceAction#targetingStarted}).
+         * Todos los objetivos pasan por aqui: hechizos, disparos y habilidades
+         * ({@code SpellAbility.setupTargets}).
+         */
+        @Override
+        public boolean chooseTargetsFor(final SpellAbility currentAbility) {
+            ChoiceAction.targetingStarted(targetAction(currentAbility));
+            try {
+                return super.chooseTargetsFor(currentAbility);
+            } finally {
+                ChoiceAction.targetingEnded();
+            }
+        }
+
+        /** DESTRUIR o EXILIAR si eso es lo que le pasa a lo que apuntas; si no, null. */
+        static ChoiceAction targetAction(final SpellAbility sa) {
+            try {
+                if (sa == null || sa.getApi() == null || sa.hasParam("Defined")) {
+                    // Con Defined el efecto va a otra cosa, no al objetivo.
+                    return null;
+                }
+                // Si se apunta a un JUGADOR ("Target opponent exiles two cards",
+                // "Search target player's library ... exile"), lo que se exilia
+                // no es lo que eliges ahora.
+                final String valid = sa.getParamOrDefault("ValidTgts", "");
+                if (valid.contains("Player") || valid.contains("Opponent")) {
+                    return null;
+                }
+                switch (sa.getApi()) {
+                    case Destroy:
+                        return ChoiceAction.DESTROY;
+                    case ChangeZone:
+                        return "Exile".equals(sa.getParam("Destination")) && !sa.hasParam("Hidden")
+                                ? ChoiceAction.EXILE : null;
+                    default:
+                        return null;
+                }
+            } catch (final RuntimeException e) {
+                return null;
+            }
+        }
+
+        /**
          * Elegir X: antes de preguntar, cuanta X puedes pagar, para que la
          * lista de botones llegue hasta ahi y no siempre hasta 9. Ver
          * {@link AffordableX}. Con el control total de "empezar a pagar sin
@@ -576,18 +620,28 @@ public final class SafeActions {
             // Y el cuarto: lo que solo se paga filtrando mana (Prophetic Prism,
             // Conduit Pylons), que la IA tampoco sabe contar (FilterCast).
             final List<CardView> filtered = tap == null ? List.of() : FilterCast.evaluate(getPlayer());
-            if (filtered.isEmpty()) {
+            // Y el quinto: lo robado con "mana de cualquier tipo" (Gonti, Black
+            // Cat), que la IA solo aplica al mana que ya flota (AnyTypeMana).
+            final List<CardView> anyType = tap == null ? List.of() : AnyTypeMana.evaluate(getPlayer());
+            if (filtered.isEmpty() && anyType.isEmpty()) {
                 overlooked = tap == null ? List.of() : tap.cards();
             } else {
-                final java.util.LinkedHashSet<CardView> both = new java.util.LinkedHashSet<>(tap.cards());
-                both.addAll(filtered);
-                overlooked = List.copyOf(both);
+                final java.util.LinkedHashSet<CardView> all = new java.util.LinkedHashSet<>(tap.cards());
+                all.addAll(filtered);
+                all.addAll(anyType);
+                overlooked = List.copyOf(all);
             }
             hiddenMana = "true".equalsIgnoreCase(autoPass)
                     && (HiddenMana.evaluate(getPlayer()).holds()
                         || XTargets.evaluate(getPlayer()).holds()
+                        // Y la rebaja que depende del objetivo (Not of This World).
+                        || TargetedRebate.evaluate(getPlayer()).holds()
+                        // Y sacrificar en respuesta con un altar (Ashnod's Altar):
+                        // las habilidades de mana no cuentan para Forge (SacOutlets).
+                        || SacOutlets.evaluate(getPlayer())
                         || (tap != null && tap.holds())
-                        || !filtered.isEmpty());
+                        || !filtered.isEmpty()
+                        || !anyType.isEmpty());
             try {
                 return super.chooseSpellAbilityToPlay();
             } catch (final RuntimeException e) {
@@ -705,6 +759,9 @@ public final class SafeActions {
                 out = rescue(this, e, "getActionableCards",
                         () -> super.getActionableCards(paymentMode, emphasized));
             }
+            // Las tierras que el motor da por jugables sin permiso (Grenzo,
+            // Crooked Jailer): fuera de la luz. Ver PhantomLandPlay.
+            out = withoutPhantomLands(out);
             // Al lado de lo del motor: la luz de lo que se paga girando. Pagando
             // no — ahi lo que se ilumina es el mana.
             if (getGui() instanceof OverlookedSink ui) {
@@ -712,6 +769,46 @@ public final class SafeActions {
                         .getBoolPref(FPref.UI_SHOW_ACTIONABLE_HIGHLIGHTS) ? overlooked : List.of());
             }
             return out;
+        }
+
+        private List<CardView> withoutPhantomLands(final List<CardView> cards) {
+            if (cards == null || cards.isEmpty() || !PhantomLandPlay.ON) {
+                return cards;
+            }
+            try {
+                final forge.game.Game game = getGame();
+                List<CardView> kept = null;
+                for (int i = 0; i < cards.size(); i++) {
+                    final CardView cv = cards.get(i);
+                    final forge.game.card.Card c = cv == null || game == null ? null : game.findById(cv.getId());
+                    if (PhantomLandPlay.phantom(c, getPlayer())) {
+                        if (kept == null) {
+                            kept = new java.util.ArrayList<>(cards.subList(0, i));
+                        }
+                    } else if (kept != null) {
+                        kept.add(cv);
+                    }
+                }
+                return kept == null ? cards : kept;
+            } catch (final RuntimeException e) {
+                return cards;
+            }
+        }
+
+        /**
+         * Clicar una tierra que el motor deja jugar sin permiso (Grenzo,
+         * Crooked Jailer, con las tierras del cementerio rival) no la juega.
+         * Ver {@link PhantomLandPlay}.
+         */
+        @Override
+        public SpellAbility getAbilityToPlay(final forge.game.card.Card hostCard,
+                                             final List<SpellAbility> abilities,
+                                             final forge.util.ITriggerEvent triggerEvent) {
+            final List<SpellAbility> legal = PhantomLandPlay.strip(abilities, getPlayer());
+            if (legal != abilities && (legal == null || legal.isEmpty())) {
+                return null;
+            }
+            return super.getAbilityToPlay(hostCard, legal, triggerEvent);
         }
 
         /** Y las dos puertas de {@code tryAutoPassNow}, que barre igual. */

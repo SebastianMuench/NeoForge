@@ -138,6 +138,26 @@ public class TableScreen extends Pane {
     private final Button turnButton = new Button(NeoText.get("turnStats.button"));
 
     /**
+     * Ver UN rival o TODOS, sin ir a Ajustes (Discord, 13-11-2026: «a quick
+     * button to switch 1v1 and all players view»). El mismo ajuste
+     * ({@code NeoSettings.ALL_BOARDS}); solo sale con dos o mas rivales en pie
+     * (lo enciende {@code TableBinder}), en la columna de la esquina muerta
+     * de abajo a la izquierda: no le quita sitio a nada.
+     */
+    private final Button viewButton = new Button();
+    private Runnable onViewToggled = () -> { };
+
+    /** Lo llama el binder en cada repintado: si se ofrece el boton y que dice. */
+    public void setViewToggle(final boolean available, final boolean allNow, final Runnable afterToggle) {
+        onViewToggled = afterToggle == null ? () -> { } : afterToggle;
+        viewButton.setText(NeoText.get(allNow ? "table.view.one" : "table.view.all"));
+        if (viewButton.isVisible() != available) {
+            viewButton.setVisible(available);
+            requestLayout();
+        }
+    }
+
+    /**
      * El boton de la pausa, <b>apagado de fabrica</b>.
      *
      * <p>En una partida normal no sale: Escape abre la pausa y eso lo ensenya
@@ -428,6 +448,16 @@ public class TableScreen extends Pane {
         turnButton.getStyleClass().add("log-button");
         turnButton.setFocusTraversable(false);
         turnButton.setVisible(false);
+        viewButton.getStyleClass().add("log-button");
+        viewButton.setFocusTraversable(false);
+        viewButton.setVisible(false);
+        viewButton.setTooltip(new javafx.scene.control.Tooltip(NeoText.get("table.view.tip")));
+        viewButton.setOnAction(e -> {
+            forge.neo.NeoSettings.setBool(forge.neo.NeoSettings.ALL_BOARDS,
+                    !forge.neo.NeoSettings.getBool(forge.neo.NeoSettings.ALL_BOARDS, false));
+            forge.neo.NeoSettings.save();
+            onViewToggled.run();
+        });
         chatButton.setFocusTraversable(false);
         chatButton.setVisible(false);
         chatButton.setOnAction(e -> openChat());
@@ -470,6 +500,9 @@ public class TableScreen extends Pane {
         playmatVeil.setMouseTransparent(true);
         playmatVeil.setFill(javafx.scene.paint.Color.web("#0B0E13", 0.62));
         getChildren().addAll(arenaBackdrop, playmat, playmatVeil);
+        // Una mesa nueva es una partida nueva: lo que este "al azar" en
+        // Personalizar (tapete y funda) se sortea otra vez. Ver NeoLook.RANDOM.
+        forge.neo.look.NeoLook.newGameDraw();
         applyPlaymat();
 
         // El area de juego va dentro de un visor que se puede acercar y
@@ -492,7 +525,7 @@ public class TableScreen extends Pane {
         spotlight.setFill(javafx.scene.paint.Color.TRANSPARENT);
 
         getChildren().addAll(opponentTabs, opponentBar, viewport,
-                selfBar, hand, commandZone, phaseRail, side, combatOverlay, impactLayer, logButton, turnButton, menuButton, chatButton, macroRecordButton, macroPlayButton, cooldownBadge,
+                selfBar, hand, commandZone, phaseRail, side, combatOverlay, impactLayer, logButton, turnButton, viewButton, menuButton, chatButton, macroRecordButton, macroPlayButton, cooldownBadge,
                 stackChip, promptBanner, notices, turnBanner, coinFlip, diceRoll, playerDetails, zoomBadge, macroBadge, spotlight,
                 handPeek, overlay, menuOverlay, zoomOverlay, curtain);
         curtain.getStyleClass().add("hotseat-curtain");
@@ -548,7 +581,7 @@ public class TableScreen extends Pane {
             }
             final Object t = e.getTarget();
             if (isInside(t, overlay) || isInside(t, menuOverlay) || isInside(t, zoomOverlay)
-                    || isInside(t, logButton) || isInside(t, turnButton) || isInside(t, menuButton)
+                    || isInside(t, logButton) || isInside(t, turnButton) || isInside(t, viewButton) || isInside(t, menuButton)
                     || isInside(t, chatButton) || isInside(t, opponentTabs)
                     || isZoneOpener(t)) {
                 return;
@@ -758,12 +791,15 @@ public class TableScreen extends Pane {
         if (turnButton.isVisible()) {
             mbW = Math.max(mbW, turnButton.prefWidth(-1));
         }
+        if (viewButton.isVisible()) {
+            mbW = Math.max(mbW, viewButton.prefWidth(-1));
+        }
         // El de la pausa solo cuenta si esta puesto: si no, su texto ensancharia
         // la columna en los modos donde ni siquiera sale.
         if (menuButton.isVisible()) {
             mbW = Math.max(mbW, menuButton.prefWidth(-1));
         }
-        for (final Button b : List.of(turnButton, menuButton, chatButton, macroRecordButton, macroPlayButton)) {
+        for (final Button b : List.of(turnButton, viewButton, menuButton, chatButton, macroRecordButton, macroPlayButton)) {
             if (b.isVisible()) {
                 final double bh = b.prefHeight(mbW);
                 cornerTop -= bh + 4;
@@ -969,7 +1005,8 @@ public class TableScreen extends Pane {
         // emblemas o efectos que haya en la zona de mando no puede llevarse
         // media mesa. Reportado jugando: once efectos identicos y la mano
         // fuera de la pantalla.
-        final double cmdW = Math.min(contentW * 0.34, commandZone.preferredWidth() + 16);
+        final double cmdPref = commandZone.preferredWidth();
+        final double cmdW = cmdPref <= 0 ? 0 : Math.min(contentW * 0.34, cmdPref + 16);
         if (barBesideHand) {
             // La ficha, pegada abajo como la mano, y la mano a su derecha.
             final double cy = y + Math.max(0, handArea - cardH - PAD);
@@ -1913,6 +1950,17 @@ public class TableScreen extends Pane {
     /** Cartas en la zona de mando (el comandante). */
     public void setCommandZone(final List<CardView> command,
                                final PlayerView owner) {
+        setCommandZone(command, owner, true);
+    }
+
+    /**
+     * @param keepSlot si se le guarda el sitio aunque este vacia: en Commander
+     *                 si (el comandante vuelve), fuera no — vacia le quitaba
+     *                 a la mano el ancho de una carta (itch.io, 08-11-2026).
+     */
+    public void setCommandZone(final List<CardView> command,
+                               final PlayerView owner, final boolean keepSlot) {
+        commandZone.setKeepSlotWhenEmpty(keepSlot);
         commandZone.setCards(command, owner);
         reindex();
     }
@@ -2973,6 +3021,13 @@ public class TableScreen extends Pane {
             hoveredStackId = item.getId();
             applyStackTargets();
             showBigCard(row, item.getSourceCard());
+            // Y el detalle de la columna, como cualquier carta de la mesa
+            // (itch.io, 08-11-2026: "hovering over the cards on the stack
+            // doesn't update the one on the right column").
+            if (item.getSourceCard() != null) {
+                applyDetailSetting();
+                detail.show(item.getSourceCard());
+            }
         });
         row.setOnMouseExited(e -> {
             if (hoveredStackId == item.getId()) {
@@ -3474,7 +3529,8 @@ public class TableScreen extends Pane {
         }
         menuOverlay.show(new ZoneViewer(forge.neo.match.PlayerName.of(owner), zone, cards,
                 mayView, cardWidth * 1.15, selectable, playableOutside, this::pickedInZone,
-                menuOverlay::hide).letTry(tryOutside, this::pickedInZone));
+                menuOverlay::hide).letTry(tryOutside, this::pickedInZone)
+                .markPicked(cv -> highlighted != null && highlighted.test(cv)));
         gesture(Gesture.ZONE_OPEN);
     }
 

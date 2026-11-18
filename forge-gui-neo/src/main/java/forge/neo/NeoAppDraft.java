@@ -201,7 +201,12 @@ final class NeoAppDraft {
 
                     @Override
                     public void startCube(final String cubeName) {
-                        startNewDraftCube(cubeName);
+                        startNewDraftCube(cubeName, false);
+                    }
+
+                    @Override
+                    public void startCube(final String cubeName, final boolean commander) {
+                        startNewDraftCube(cubeName, commander);
                     }
 
                     @Override
@@ -228,8 +233,8 @@ final class NeoAppDraft {
     }
 
     /** Abre sobres de UN CUBO (la auditoría del motor, apartado C2). */
-    void startNewDraftCube(final String cubeName) {
-        final forge.neo.draft.NeoDraft draft = forge.neo.draft.NeoDraft.startCube(cubeName);
+    void startNewDraftCube(final String cubeName, final boolean commander) {
+        final forge.neo.draft.NeoDraft draft = forge.neo.draft.NeoDraft.startCube(cubeName, commander);
         if (draft == null) {
             app.showMainMenu();
             return;
@@ -439,12 +444,13 @@ final class NeoAppDraft {
      * borrar el draft; aqui solo hay que volver a ensenyar la pantalla.
      */
     void playDraftMatch(final forge.neo.draft.DraftRun run) {
-        final forge.deck.Deck rival = run.nextOpponent();
-        if (rival == null) {
+        // Uno, o los tres de la ronda si la tanda va a partidas de cuatro.
+        final List<forge.deck.Deck> rivals = run.nextOpponents();
+        if (rivals.isEmpty()) {
             showDraftRun(run);
             return;
         }
-        playEventMatch(run, List.of(rival), true);
+        playEventMatch(run, rivals, true);
     }
 
     /**
@@ -474,7 +480,11 @@ final class NeoAppDraft {
         // Bo3 es un ajuste del PROXIMO partido (la auditoría del motor, apartado C5), leido justo
         // aqui: cambiarlo desde el marcador solo afecta a partidos que
         // arrancan despues, nunca al que ya esta en curso.
-        final int gamesPerMatch = NeoSettings.bo3() && rivals.size() == 1 ? 3 : 1;
+        // Commander Draft (ver forge.neo.draft.CommanderDraft): reglas de
+        // Commander y GameType.CommanderDraft, como CSubmenuDraft. Sin Bo3:
+        // en Commander no hay banquillo con el que jugarlo.
+        final boolean commanderDraft = forge.neo.draft.CommanderDraft.is(mine);
+        final int gamesPerMatch = NeoSettings.bo3() && rivals.size() == 1 && !commanderDraft ? 3 : 1;
         app.table.setPrompt(forge.neo.NeoText.get("app.preparing"));
 
         final Thread engine = new Thread(() -> {
@@ -482,7 +492,8 @@ final class NeoAppDraft {
             try {
                 final NeoGame.Result r = NeoGame.play(mine, rivals.size(), NeoMatchUI.Mode.HUMAN,
                         3600, false, liveBinder, forge.neo.look.AiProfiles.orDefault(NeoSettings.get(NeoSettings.AI_PROFILE, null)),
-                        autoMana, format, rivals, gamesPerMatch);
+                        autoMana, format, rivals, gamesPerMatch,
+                        commanderDraft ? forge.neo.draft.CommanderDraft.seating() : null);
                 // El ganador del PARTIDO: rendirse a mitad de un al mejor de
                 // tres no puede contar como victoria (revision del 13-10-2026).
                 won = r.matchWinner != null && r.matchWinner.equals(

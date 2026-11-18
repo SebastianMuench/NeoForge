@@ -362,6 +362,8 @@ public class MainMenu extends BorderPane {
             // campo es un tercio mas grande y la fecha salia cortada.
             copiable.setPrefWidth(new javafx.scene.text.Text(engine)
                     .getLayoutBounds().getWidth() * UiScale.growth() + UiScale.px(18));
+            // Tampoco se encoge: lo que cede es el aviso de version.
+            copiable.setMinWidth(Region.USE_PREF_SIZE);
             footer.getChildren().add(copiable);
         }
         // El aviso de version nueva, justo al lado del numero que dice cual
@@ -373,7 +375,22 @@ public class MainMenu extends BorderPane {
         update.setAlignment(Pos.CENTER_LEFT);
         showUpdate(update, itchButton, itchDot);
         forge.neo.update.NeoUpdate.whenKnown(() -> showUpdate(update, itchButton, itchDot));
+        // La descarga de "Actualizar ahora" sigue aunque se salga del menu; el
+        // que se ensenye la recoge. Se suelta al salir de la escena (principio 11).
+        forge.neo.update.UpdateFlow.listen(() -> showUpdate(update, itchButton, itchDot));
+        update.sceneProperty().addListener((o, was, is) -> {
+            if (is == null) {
+                forge.neo.update.UpdateFlow.listen(null);
+            }
+        });
         footer.getChildren().add(update);
+        // Las notas del parche al abrir una version nueva, con "Apoya el
+        // proyecto" (Ana, 11-11-2026). Una vez por arranque. Ver PatchNotes.
+        update.sceneProperty().addListener((o, was, is) -> {
+            if (is != null) {
+                javafx.application.Platform.runLater(this::maybePatchNotes);
+            }
+        });
         // Ordenar el menu, en el pie con lo demas que no es jugar. Mientras se
         // ordena, el mismo boton dice "Listo" (y se marca), y a su izquierda
         // sale "Restaurar": lo que deshace todo va lejos de la inercia del Listo.
@@ -387,6 +404,12 @@ public class MainMenu extends BorderPane {
             relayout();
         });
         footer.getChildren().addAll(gap, resetButton, editButton, replays, settings, quit);
+        // Los botones del pie no se encogen nunca hasta "...": si falta sitio,
+        // cede el aviso de version, que parte su texto en lineas (el de un fallo
+        // al actualizar es largo).
+        for (final Button b : new Button[] {resetButton, editButton, replays, settings, quit}) {
+            b.setMinWidth(Region.USE_PREF_SIZE);
+        }
         footer.getStyleClass().add("home-footer");
         footer.setPadding(new Insets(12, 30, 16, 30));
         footer.setAlignment(Pos.CENTER_RIGHT);
@@ -732,6 +755,83 @@ public class MainMenu extends BorderPane {
         return b;
     }
 
+    /** Las notas se miran una vez por arranque, aunque se vuelva al menu. */
+    private static boolean patchNotesChecked;
+
+    /** En las capturas (--snapshot) no se piden: una prueba no sale a la red. */
+    public static void skipPatchNotes() {
+        patchNotesChecked = System.getProperty("neo.patchnotes.version") == null;
+    }
+
+    /**
+     * Si esta version es mas nueva que la ultima cuyas notas se vieron, se piden
+     * a GitHub (una vez, en su hilo) y se ensenyan con "Apoya el proyecto".
+     * Sin marca y sin ser la primera vez = quien ya jugaba antes de que esto
+     * existiera: tambien se le ensenyan. {@code -Dneo.patchnotes.version=X}
+     * fuerza las de X (para capturarlo).
+     */
+    private void maybePatchNotes() {
+        if (patchNotesChecked) {
+            return;
+        }
+        patchNotesChecked = true;
+        final String forced = System.getProperty("neo.patchnotes.version");
+        final String current = forced != null ? forced : forge.neo.NeoVersion.neoVersion();
+        // La regla, la misma que Android: PatchNotes.due.
+        if (forced == null && !forge.neo.update.PatchNotes.due(current)) {
+            return;
+        }
+        forge.neo.update.PatchNotes.fetch(current, notes -> {
+            if (notes != null) {
+                javafx.application.Platform.runLater(() -> showPatchNotes(current, notes));
+            }
+        });
+    }
+
+    private void showPatchNotes(final String version, final String notes) {
+        if (getScene() == null) {
+            return;
+        }
+        // Dentro del propio menu, encima de todo y fuera de su reparto: un
+        // Popup seria otra ventana (ni la captura ni el CSS de la escena lo ven).
+        final javafx.scene.layout.StackPane shade = new javafx.scene.layout.StackPane();
+        final Runnable done = () -> {
+            getChildren().remove(shade);
+            forge.neo.update.PatchNotes.markSeen(version);
+        };
+        final ConfirmDialog dialog = new ConfirmDialog(
+                NeoText.get("update.notes.title", version),
+                notes + System.lineSeparator() + System.lineSeparator() + NeoText.get("update.notes.support"),
+                java.util.List.of(NeoText.get("update.notes.kofi"), NeoText.get("common.close")), 1,
+                i -> {
+                    if (i == 0) {
+                        try {
+                            forge.gui.GuiBase.getInterface().browseToUrl(KOFI_URL);
+                        } catch (final Exception e) {
+                            System.err.println("[neo] no se pudo abrir Ko-fi: " + e);
+                        }
+                    }
+                    done.run();
+                });
+        shade.getChildren().add(dialog);
+        shade.setStyle("-fx-background-color: rgba(0,0,0,0.6);");
+        shade.setManaged(false);
+        // Apoyar, con los colores de Ko-fi como su boton del menu: que se vea.
+        // El de por defecto sigue siendo Cerrar (un Intro por inercia no abre
+        // el navegador).
+        dialog.option(0).setStyle("-fx-background-color: #29abe0; -fx-text-fill: white;"
+                + " -fx-font-weight: bold;");
+        // Y con un borde fino oscuro en las letras (Ana, 17-11-2026): blanco
+        // sobre el azul de Ko-fi se leia justo. Lo pone el CSS (.kofi-option).
+        dialog.option(0).getStyleClass().add("kofi-option");
+        final Runnable fit = () -> shade.resizeRelocate(0, 0, getWidth(), getHeight());
+        widthProperty().addListener((o, a, b) -> fit.run());
+        heightProperty().addListener((o, a, b) -> fit.run());
+        getChildren().add(shade);
+        fit.run();
+        System.out.println("[neo] notas del parche de " + version + " a la vista");
+    }
+
     /** La pagina de Ko-fi de Neo Forge, donde se dona. */
     static final String KOFI_URL = "https://ko-fi.com/dokkodolabs";
 
@@ -865,6 +965,12 @@ public class MainMenu extends BorderPane {
         itch.setAccessibleText(tip);
 
         box.getChildren().clear();
+        box.getStyleClass().remove("update-done");
+        if (showSelfUpdate(box, itch, dot, offer)) {
+            box.setVisible(true);
+            box.setManaged(true);
+            return;
+        }
         box.setVisible(offer != null);
         box.setManaged(offer != null);
         if (offer == null) {
@@ -884,7 +990,95 @@ public class MainMenu extends BorderPane {
             forge.neo.update.NeoUpdate.dismiss(offer);
             showUpdate(box, itch, dot);
         });
-        box.getChildren().addAll(text, open, later);
+        if (forge.neo.update.UpdateFlow.available()) {
+            // Actualizar desde dentro: solo Windows y el paquete del .exe.
+            final Button install = new Button(NeoText.get("update.install"));
+            install.getStyleClass().add("update-install");
+            install.setMinWidth(Region.USE_PREF_SIZE);
+            install.setOnAction(e -> forge.neo.update.UpdateFlow.start(offer));
+            box.getChildren().addAll(text, install, open, later);
+        } else {
+            box.getChildren().addAll(text, open, later);
+        }
+    }
+
+    /**
+     * El aviso mientras "Actualizar ahora" esta en marcha, listo, fallado o
+     * recien hecho ({@link forge.neo.update.UpdateFlow}). Devuelve si lo ha
+     * pintado; si no, va el aviso de siempre.
+     */
+    private static boolean showSelfUpdate(final HBox box, final Button itch,
+                                          final javafx.scene.shape.Circle dot, final String offer) {
+        final forge.neo.update.UpdateFlow.State st = forge.neo.update.UpdateFlow.state();
+        if (st == forge.neo.update.UpdateFlow.State.IDLE) {
+            return false;
+        }
+        final Label text = new Label(forge.neo.update.UpdateFlow.text());
+        text.getStyleClass().add("update-banner-text");
+        text.setMinWidth(0);
+        // Un fallo se explica en una frase larga ("no se ha cambiado nada,
+        // tus datos estan bien, bajalo de itch.io"): se parte en lineas en vez
+        // de cortarse con "..." (principio 5).
+        text.setWrapText(true);
+        text.setMaxWidth(UiScale.px(520));
+        box.getChildren().add(text);
+        switch (st) {
+            case WORKING -> {
+                final javafx.scene.control.ProgressBar bar =
+                        new javafx.scene.control.ProgressBar(forge.neo.update.UpdateFlow.fraction());
+                bar.getStyleClass().add("update-progress");
+                final Button cancel = new Button(NeoText.get("update.cancel"));
+                cancel.getStyleClass().add("update-later");
+                cancel.setMinWidth(Region.USE_PREF_SIZE);
+                cancel.setOnAction(e -> forge.neo.update.UpdateFlow.cancel());
+                box.getChildren().addAll(bar, cancel);
+            }
+            case READY -> {
+                if (forge.neo.update.UpdateFlow.isRestarting()) {
+                    break;
+                }
+                final Button restart = new Button(NeoText.get("update.restart"));
+                restart.getStyleClass().add("update-install");
+                restart.setMinWidth(Region.USE_PREF_SIZE);
+                restart.setOnAction(e -> forge.neo.update.UpdateFlow.restart());
+                box.getChildren().add(restart);
+            }
+            case FAILED, DONE -> {
+                if (st == forge.neo.update.UpdateFlow.State.DONE) {
+                    box.getStyleClass().add("update-done");
+                } else {
+                    // Para que nos lo puedan pasar (Ana): el informe al
+                    // portapapeles, listo para pegarlo en Discord.
+                    final String details = forge.neo.update.UpdateFlow.details();
+                    if (details != null) {
+                        final Button copy = new Button(NeoText.get("update.copyDetails"));
+                        copy.getStyleClass().add("update-later");
+                        copy.setMinWidth(Region.USE_PREF_SIZE);
+                        copy.setOnAction(e -> {
+                            forge.gui.GuiBase.getInterface().copyToClipboard(details);
+                            copy.setText(NeoText.get("update.copied"));
+                        });
+                        box.getChildren().add(copy);
+                    }
+                    final Button open = new Button(NeoText.get("update.open"));
+                    open.getStyleClass().add("update-open");
+                    open.setMinWidth(Region.USE_PREF_SIZE);
+                    open.setOnAction(e -> openItch());
+                    box.getChildren().add(open);
+                }
+                final Button ok = new Button(NeoText.get("common.accept"));
+                ok.getStyleClass().add("update-later");
+                ok.setMinWidth(Region.USE_PREF_SIZE);
+                ok.setOnAction(e -> {
+                    forge.neo.update.UpdateFlow.reset();
+                    showUpdate(box, itch, dot);
+                });
+                box.getChildren().add(ok);
+            }
+            default -> {
+            }
+        }
+        return true;
     }
 
     /**

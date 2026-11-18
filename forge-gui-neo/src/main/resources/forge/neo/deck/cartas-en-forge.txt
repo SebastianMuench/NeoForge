@@ -1,3 +1,20 @@
+2026-11-16	Tecton, Malignant Ruin
+2026-11-16	Shimmering Citadel
+2026-11-16	Salinae, the Ocean Mother
+2026-11-16	Ring of Unity
+2026-11-16	Princess Irulan Corrino
+2026-11-16	Padishah Emperor Shaddam IV
+2026-11-16	Muad'Dib, Prophet Foretold
+2026-11-16	Mohiam, Imperial Truthsayer
+2026-11-16	Goramou the Coral-Taken
+2026-11-16	Chani, Blade of Sietch Tabr
+2026-11-16	Calmwater Mentor
+2026-11-16	Baron Vladimir Harkonnen
+2026-11-16	Abyssal Lotus
+2026-11-14	Reverend Mother Jessica
+2026-11-14	Paul Atreides, Ducal Heir
+2026-11-11	Nylea's Oracle
+2026-11-08	Saheeli, Jewel of Avishkar
 2026-11-04	Ezri Dax, Newly Joined
 2026-11-03	Worf, Still Not Merry
 2026-11-03	Wesley Crusher, Starfleet Cadet
@@ -586,7 +603,6 @@
 2026-09-17	Theorist's Sanctum
 2026-09-17	Teyo, Diamondblade Mage
 2026-09-17	Sphinx's Approach
-2026-09-17	Saheeli, Jewel of Avishkar
 2026-09-17	Saheeli, Consul of Oversight
 2026-09-17	Room of Refuge
 2026-09-17	Puppet Crafting

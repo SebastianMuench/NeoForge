@@ -37,6 +37,7 @@ public final class LookCheck {
         rivalsPlayTheirOwnWay();
         aiProfilesComeAndGo();
         deckCarriesItsOwnSleeve();
+        randomPlaymatAndSleeve();
         hoverZoomBehaves();
 
         System.out.println();
@@ -219,6 +220,45 @@ public final class LookCheck {
         // al nombre del fichero.
         check("Funda importada: el nombre de fichero no puede traer comas",
                 !NeoLook.freeName(NeoLook.sleevesDir(), "una,funda.png").getName().contains(","));
+    }
+
+    /**
+     * Tapete y funda "al azar en cada partida" (itch.io, 16-11-2026): fijos
+     * durante la partida, nunca "ninguno", y una funda puesta en el mazo manda.
+     */
+    private static void randomPlaymatAndSleeve() {
+        final String oldMat = forge.neo.NeoSettings.get(NeoLook.PLAYMAT, null);
+        final String oldSleeve = forge.neo.NeoSettings.get(NeoLook.SLEEVE, null);
+        try {
+            forge.neo.NeoSettings.set(NeoLook.PLAYMAT, NeoLook.RANDOM);
+            forge.neo.NeoSettings.set(NeoLook.SLEEVE, NeoLook.RANDOM);
+            NeoLook.newGameDraw();
+            final LookItem mat = NeoLook.currentPlaymat();
+            final LookItem sleeve = NeoLook.currentSleeve();
+            check("Al azar: el tapete nunca es 'ninguno'", !mat.isNone());
+            check("Al azar: la funda sale de la lista", NeoLook.sleeves().stream()
+                    .anyMatch(s -> s.getId().equals(sleeve.getId())));
+            boolean same = true;
+            for (int i = 0; i < 20; i++) {
+                same &= NeoLook.currentPlaymat().getId().equals(mat.getId())
+                        && NeoLook.currentSleeve().getId().equals(sleeve.getId());
+            }
+            check("Al azar: lo mismo toda la partida", same);
+            boolean changes = false;
+            for (int i = 0; i < 40 && !changes; i++) {
+                NeoLook.newGameDraw();
+                changes = !NeoLook.currentSleeve().getId().equals(sleeve.getId());
+            }
+            check("Al azar: en otra partida puede salir otra funda", changes || NeoLook.sleeves().size() < 2);
+            final forge.deck.Deck deck = new forge.deck.Deck("azar");
+            NeoLook.setDeckSleeve(deck, "sprite:sleeve:3");
+            check("Al azar: la funda del mazo sigue mandando",
+                    "sprite:sleeve:3".equals(NeoLook.sleeveOf(deck).getId()));
+        } finally {
+            forge.neo.NeoSettings.set(NeoLook.PLAYMAT, oldMat == null ? "" : oldMat);
+            forge.neo.NeoSettings.set(NeoLook.SLEEVE, oldSleeve == null ? "" : oldSleeve);
+            NeoLook.newGameDraw();
+        }
     }
 
     /** Las listas mezclan lo de Forge con lo tuyo, y el tapete trae su "ninguno". */
@@ -637,12 +677,34 @@ public final class LookCheck {
                             && forge.neo.match.ChoiceAction.DESTROY == forge.neo.match.ChoiceAction.forPrompt(
                                     "Beast Within (3) - Destroy target permanent. Its controller creates a 3/3 green"
                                             + " Beast creature token.\n\nSelect target permanent\nTargeted: Sol Ring (5)", true));
-            check("Elegir/objetivo: con dos acciones, o ninguna, o sin ser objetivo, nada",
-                    forge.neo.match.ChoiceAction.forPrompt("Hidden Strings (9) - Destroy target creature unless its"
-                            + " controller sacrifices a land.\n\nSelect target creature", true) == null
-                            && forge.neo.match.ChoiceAction.forPrompt("Lightning Bolt (4) - Lightning Bolt deals 3"
+            check("Elegir/objetivo: sin verbo pegado al objetivo, o sin ser objetivo, nada",
+                    forge.neo.match.ChoiceAction.forPrompt("Lightning Bolt (4) - Lightning Bolt deals 3"
                                     + " damage to any target.\n\nSelect any target", true) == null
+                            && forge.neo.match.ChoiceAction.forPrompt("Adamant Will (3) - Target creature gets +2/+2 and"
+                                    + " gains indestructible until end of turn.\n\nSelect target creature", true) == null
+                            && forge.neo.match.ChoiceAction.forPrompt("Airdrop Condor (7) - Airdrop Condor deals damage equal"
+                                    + " to the sacrificed creature's power to any target.\n\nSelect any target", true) == null
+                            && forge.neo.match.ChoiceAction.forPrompt("Beacon of Destruction (5) - Beacon of Destruction deals"
+                                    + " 5 damage to any target.\n\nSelect any target", true) == null
                             && forge.neo.match.ChoiceAction.forPrompt(swords, false) == null);
+            // Y lo que dice el MOTOR manda sobre el texto (y vale en cualquier idioma).
+            forge.neo.match.ChoiceAction.targetingStarted(forge.neo.match.ChoiceAction.EXILE);
+            final boolean engineWins = forge.neo.match.ChoiceAction.EXILE == forge.neo.match.ChoiceAction.forPrompt(
+                    "Espadas en rejas de arado (68) - Exilia la criatura objetivo.\n\nSelecciona criatura objetivo", true);
+            forge.neo.match.ChoiceAction.targetingStarted(null);
+            final boolean engineSilent = forge.neo.match.ChoiceAction.forPrompt(swords, true) == null;
+            forge.neo.match.ChoiceAction.targetingEnded();
+            check("Elegir/objetivo: lo que dice el motor manda (tambien traducido, y su null tambien)",
+                    engineWins && engineSilent);
+            // Discord, 08-11-2026: el "exile" de Rocco es una zona de la
+            // condicion, no lo que le pasa al objetivo (salia EXILIAR).
+            check("Elegir/objetivo: 'from exile' en la condicion no es exiliar",
+                    forge.neo.match.ChoiceAction.forPrompt("Select target creature\nRocco, Street Chef (15) - Whenever"
+                            + " a player plays a land from exile or casts a spell from exile, you put a +1/+1 counter on"
+                            + " target creature and create a Food token.", true) == null
+                            && forge.neo.match.ChoiceAction.EXILE == forge.neo.match.ChoiceAction.forPrompt(
+                                    "Path to Exile (2) - Exile target creature. Its controller may search their library"
+                                            + " for a basic land card.\n\nSelect target creature", true));
             // El escudo del jugador protegido (Discord, 06-11-2026: Teferi's
             // Protection). Con el texto tal cual lo da Forge a un jugador.
             check("Escudo: proteccion contra todo, limpia",

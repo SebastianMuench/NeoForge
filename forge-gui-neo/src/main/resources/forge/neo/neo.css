@@ -1835,6 +1835,14 @@
     -fx-background-color: rgba(74,155,224,0.18);
 }
 
+/* El reloj de la partida, junto a "TU TURNO": secundario y en cifras de ancho fijo. */
+.game-clock {
+    -fx-font-size: 0.75em;
+    -fx-text-fill: -neo-text-dim;
+    -fx-font-family: "Consolas", "Menlo", monospace;
+    -fx-padding: 0 0 0 6;
+}
+
 /* El orden de turnos, debajo de "TURNO DE ...": el que juega, encendido. */
 .turn-order-caption,
 .turn-order-arrow,
@@ -2044,6 +2052,22 @@
     -fx-cursor: hand;
 }
 .update-later:hover { -fx-text-fill: -neo-text; }
+/* Actualizar desde dentro (SelfUpdate): el boton, en el acento, y la barra. */
+.update-install {
+    -fx-background-color: -neo-accent;
+    -fx-background-radius: 4;
+    -fx-text-fill: white;
+    -fx-font-weight: bold;
+    -fx-font-size: 0.9em;
+    -fx-padding: 4 12;
+    -fx-cursor: hand;
+}
+.update-install:hover { -fx-background-color: derive(-neo-accent, 15%); }
+.update-progress { -fx-pref-width: 9em; -fx-accent: -neo-accent; }
+.update-banner.update-done {
+    -fx-background-color: rgba(79,180,119,0.12);
+    -fx-border-color: -neo-valid;
+}
 
 .home-footer {
     -fx-background-color: rgba(11,14,19,0.75);
@@ -4184,6 +4208,14 @@
     -fx-border-color: #66bde8 transparent transparent transparent;
     -fx-border-width: 2 0 0 0;
 }
+/* LA BARRA DEL JUGADOR AL QUE LE TOCA, ENTERA (NeoSettings.TURN_BAR_GLOW,
+   apagado): para verla de reojo en una pantalla grande. Va antes de .avatar y
+   encadenada (:active:turn-glow) para ganar a las dos reglas de arriba. */
+.table-root .player-bar:active:turn-glow {
+    -fx-background-color: linear-gradient(to right, rgba(74,155,224,.62), rgba(74,155,224,.40), rgba(74,155,224,.26));
+    -fx-border-color: #66bde8;
+    -fx-border-width: 2;
+}
 .table-root .player-bar:active .avatar {
     -fx-stroke: #ebc482;
     -fx-effect: dropshadow(gaussian, rgba(236,187,107,.4), 15, .2, 0, 0);
@@ -4231,6 +4263,13 @@
 }
 .table-root .action-bar .btn-primary:hover { -fx-background-color: #f2c77c; }
 .table-root .action-bar .btn-primary:disabled { -fx-opacity: .4; -fx-effect: null; }
+/* Te toca a ti (ActionBar.AWAITING, Discord 12-11-2026): el motor espera algo
+   tuyo. Rojo porque lo pidio el jugador y porque el ambar ya es el borde de
+   siempre de esta barra: no se distinguiria. */
+.action-bar:awaiting, .table-root .action-bar:awaiting, .action-bar:inline:awaiting {
+    -fx-border-color: #D9534F; -fx-border-width: 2;
+    -fx-effect: dropshadow(gaussian, rgba(217,83,79,.55), 16, .25, 0, 0);
+}
 .table-root .hand-area {
     -fx-background-color: linear-gradient(to top, rgba(5,9,14,.98), rgba(12,22,30,.55), transparent);
 }
@@ -4642,4 +4681,12 @@
 }
 .banlist-chip > .label {
     -fx-text-fill: #E6EBF2;
+}
+
+/* El boton de Ko-fi de las notas del parche: blanco sobre azul claro, con un
+   borde fino oscuro en las letras para que se lean bien (MainMenu.showPatchNotes). */
+.kofi-option .text {
+    -fx-stroke: #0d2f40;
+    -fx-stroke-width: 0.9;
+    -fx-stroke-type: outside;
 }

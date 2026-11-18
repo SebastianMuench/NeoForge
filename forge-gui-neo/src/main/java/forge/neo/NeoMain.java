@@ -197,6 +197,26 @@ public final class NeoMain {
         System.out.println("[1/2] IGuiBase registered -> NeoGuiBase ("
                 + (windowed ? "JavaFX thread" : "dedicated thread") + ")");
 
+        // Actualizar desde dentro: el cambio y su marcha atras, sobre una
+        // instalacion de mentira. Sin motor, pero con GuiBase (los textos lo
+        // necesitan). Ver forge.neo.update.SelfUpdateCheck.
+        // El modo streamer: que tape las IP (tambien en el chat, que necesita los
+        // textos y por eso va despues de GuiBase) y nada mas. Sin motor ni red.
+        if ("streamercheck".equals(cmd)) {
+            banner("Modo streamer: las IP no salen en pantalla");
+            forge.neo.net.StreamerCheck.run();
+            System.exit(0);
+        }
+        if ("selfupdatecheck".equals(cmd)) {
+            banner("Actualizar desde dentro: cambiar de version sin perder datos");
+            try {
+                forge.neo.update.SelfUpdateCheck.run();
+            } catch (final Exception e) {
+                throw new IllegalStateException(e);
+            }
+            System.exit(0);
+        }
+
         // 2. Motor: base de cartas, ediciones, mazos, preferencias.
         //
         // ⚠️ CON VENTANA NO SE CARGA AQUI. Son once segundos largos, y hacerlos
@@ -322,6 +342,14 @@ public final class NeoMain {
                 banner("Elegir comandante para la proxima partida");
                 forge.neo.deck.CommanderCheck.run();
                 break;
+            case "phantomlandcheck":
+                banner("Grenzo: las tierras del cementerio rival no se juegan");
+                forge.neo.match.PhantomLandCheck.run();
+                break;
+            case "chaosorbcheck":
+                banner("Chaos Orb: la errata de Old School, solo en Old School");
+                forge.neo.match.ChaosOrbCheck.run();
+                break;
             case "lifegaincheck":
                 banner("Spike Feeder y Light of Promise");
                 forge.neo.match.LifeGainCheck.run();
@@ -400,6 +428,42 @@ public final class NeoMain {
                 banner("Auto-pass: improvisar y convocar");
                 forge.neo.match.ImproviseCheck.run();
                 break;
+            case "aistallcheck":
+                // El vigia de la IA atascada pensando. Ver AiStallWatch.
+                banner("La IA atascada: el vigia avisa una vez");
+                try {
+                    forge.neo.match.AiStallCheck.run();
+                } catch (final InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(e);
+                }
+                break;
+            case "cmddraftcheck":
+                // Un Commander Draft de punta a punta. Ver CommanderDraft.
+                banner("Commander Draft: draft, editor y partida");
+                forge.neo.draft.CommanderDraftCheck.run();
+                break;
+            case "copycheck":
+                // Una copia en la mesa dice que carta hay debajo. Ver CopyOf.
+                banner("Copias: la carta de verdad debajo");
+                forge.neo.card.CopyOfCheck.run();
+                break;
+            case "sacoutletcheck":
+                // Un altar de sacrificio te deja la prioridad con algo del rival
+                // en el stack. Ver SacOutlets.
+                banner("Altar de sacrificio: responder en el turno del rival");
+                forge.neo.match.SacOutletCheck.run();
+                break;
+            case "anytypecheck":
+                // Lo robado con "mana de cualquier tipo" (Gonti, Black Cat)
+                // brilla cuando llega el mana. Ver AnyTypeMana.
+                banner("Mana de cualquier tipo: lo robado brilla");
+                forge.neo.match.AnyTypeCheck.run();
+                break;
+            case "ascentdraftcheck":
+                banner("Ascenso: el mazo de salida drafteado de sobres");
+                forge.neo.ascent.AscentDraftCheck.run();
+                break;
             case "seedcheck":
                 // La misma semilla, la misma run: en este proceso y en otro.
                 // Ver AscentSeed y AscentSeedCheck.
@@ -432,6 +496,18 @@ public final class NeoMain {
                 // cada forma de elegir al archienemigo. Ver Archenemy.
                 banner("Archenemy: quien es, sus esquemas y los equipos");
                 forge.neo.match.ArchenemyCheck.run();
+                break;
+            case "twoheadedcheck":
+                // Two-Headed Giant: los asientos (vidas y equipos) y una partida
+                // a cuatro con la vida compartida vigilada. Ver TwoHeadedGiant.
+                banner("Two-Headed Giant: equipos, turno y vida compartidos");
+                forge.neo.match.TwoHeadedGiantCheck.run();
+                break;
+            case "themedeckcheck":
+                // El mazo de un comandante que Forge no conoce: con el tema de
+                // su carta, no solo sus colores. Ver GeneratedDecks.themed.
+                banner("Mazo con tema para comandantes sin matriz");
+                forge.neo.deck.ThemeDeckCheck.run();
                 break;
             case "twopilescheck":
                 // Las pilas con varios rivales (Curator of Destinies): quien
@@ -551,6 +627,11 @@ public final class NeoMain {
                 // Tu lista de prohibidas de cada formato (BanList).
                 banner("Las cartas prohibidas, editables");
                 forge.neo.deck.BanListCheck.run();
+                break;
+            case "devmodecheck":
+                // El modo desarrollador: las trampas de Forge, desde el menu Dev.
+                banner("Modo desarrollador: las trampas de Forge");
+                forge.neo.match.DevModeCheck.run();
                 break;
             case "destroysoundcheck":
                 // Destruir suena segun el tipo de carta (Discord: el Sol Ring gritaba).

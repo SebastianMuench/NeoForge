@@ -1189,6 +1189,52 @@ public class SettingsPanel extends VBox {
                     NeoSettings.save();
                 }));
 
+        // --- la barra en rojo cuando te toca (Discord, 12-11-2026) ---
+        //
+        // Encendido de fabrica; Ana: que quien quiera lo pueda quitar.
+        getChildren().add(toggleRow(NeoText.get("settings.awaitingHighlight"),
+                NeoSettings.awaitingHighlight(),
+                on -> {
+                    NeoSettings.setBool(NeoSettings.AWAITING_HIGHLIGHT, on);
+                    NeoSettings.save();
+                }));
+        final Label awaitNote = new Label(NeoText.get("settings.awaitingHighlight.note"));
+        awaitNote.getStyleClass().add("settings-note");
+        awaitNote.setWrapText(true);
+        awaitNote.setMaxWidth(UiScale.px(560));
+        awaitNote.setMinHeight(Region.USE_PREF_SIZE);
+        getChildren().add(awaitNote);
+
+        // --- el reloj de la partida (Discord, 14-11-2026) ---
+        getChildren().add(toggleRow(NeoText.get("settings.gameClock"),
+                NeoSettings.gameClock(),
+                on -> {
+                    NeoSettings.setBool(NeoSettings.GAME_CLOCK, on);
+                    NeoSettings.save();
+                }));
+
+        // --- la barra del jugador al que le toca, encendida (Discord, 15-11-2026) ---
+        getChildren().add(toggleRow(NeoText.get("settings.turnBarGlow"),
+                NeoSettings.turnBarGlow(),
+                on -> {
+                    NeoSettings.setBool(NeoSettings.TURN_BAR_GLOW, on);
+                    NeoSettings.save();
+                }));
+
+        // --- el modo desarrollador (Discord, 15-11-2026), apagado ---
+        getChildren().add(toggleRow(NeoText.get("settings.devMode"),
+                NeoSettings.devMode(),
+                on -> {
+                    NeoSettings.setBool(NeoSettings.DEV_MODE, on);
+                    NeoSettings.save();
+                }));
+        final Label devNote = new Label(NeoText.get("settings.devMode.note"));
+        devNote.getStyleClass().add("settings-note");
+        devNote.setWrapText(true);
+        devNote.setMaxWidth(UiScale.px(560));
+        devNote.setMinHeight(Region.USE_PREF_SIZE);
+        getChildren().add(devNote);
+
         // --- la carta GRANDE al pasar el raton, como en Forge ---
         //
         // Discord, 07-10-2026: "i really want the large card on hover ... like
@@ -1453,6 +1499,18 @@ public class SettingsPanel extends VBox {
         afkNote.setMinHeight(Region.USE_PREF_SIZE);
         getChildren().add(afkNote);
 
+        // Modo streamer (Discord, 09-11-2026): AQUI, ademas de en la pantalla de
+        // red, porque alli la IP ya sale al entrar, antes de poder marcarlo.
+        getChildren().add(toggleRow(NeoText.get("streamer.toggle"),
+                forge.neo.net.StreamerMode.on(),
+                on -> forge.neo.net.StreamerMode.set(on)));
+        final Label streamerNote = new Label(NeoText.get("streamer.note"));
+        streamerNote.getStyleClass().add("home-subtitle");
+        streamerNote.setWrapText(true);
+        streamerNote.setMaxWidth(UiScale.px(560));
+        streamerNote.setMinHeight(Region.USE_PREF_SIZE);
+        getChildren().add(streamerNote);
+
         // --- Registro detallado ---
         //
         // Discord, 13-10-2026: un registro con TODO (paradas de fase, objetivos,
@@ -1557,6 +1615,15 @@ public class SettingsPanel extends VBox {
                     NeoSettings.save();
                     forge.neo.update.NeoUpdate.enabledChanged(on);
                 }));
+        // Actualizar desde dentro: solo donde se puede (Windows, el .exe).
+        if (forge.neo.update.SelfUpdate.supported() || Boolean.getBoolean("neo.selfupdate.fake")) {
+            getChildren().add(toggleRow(NeoText.get("settings.update.self"),
+                    NeoSettings.selfUpdate(),
+                    on -> {
+                        NeoSettings.setBool(NeoSettings.SELF_UPDATE, on);
+                        NeoSettings.save();
+                    }));
+        }
 
         tab(Tab.SOUND);
 

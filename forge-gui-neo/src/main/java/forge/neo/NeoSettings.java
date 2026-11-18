@@ -268,6 +268,22 @@ public final class NeoSettings {
     }
 
     /**
+     * Two-Headed Giant en las partidas normales (itch.io, 16-11-2026), como
+     * Archenemy: en el pie del inicio, recordado y apagado de fabrica. Solo se
+     * juega a cuatro. {@code -Dneo.2hg=true} lo fuerza. Ver
+     * {@code forge.neo.match.TwoHeadedGiant}.
+     */
+    public static final String TWO_HEADED_GIANT = "twoHeadedGiant";
+
+    public static boolean twoHeadedGiant() {
+        final String forced = System.getProperty("neo.2hg");
+        if (forced != null && !forced.isEmpty()) {
+            return Boolean.parseBoolean(forced);
+        }
+        return getBool(TWO_HEADED_GIANT, false);
+    }
+
+    /**
      * Quien es el archienemigo: "me" (tu, como Forge de fabrica), "rival" (uno
      * al azar) o "all" (Archenemy Rumble). {@code -Dneo.archenemy.who=...} lo
      * fuerza.
@@ -626,6 +642,52 @@ public final class NeoSettings {
     /** La carta grande al pasar el raton EN EL CONSTRUCTOR (itch.io, 23-10-2026). Encendido de fabrica. */
     public static final String BUILDER_HOVER_CARD = "builderHoverCard";
 
+    /**
+     * La barra de botones en rojo cuando el motor espera algo tuyo (Discord,
+     * 12-11-2026). Encendido de fabrica; Ana: «que quien quiera lo pueda
+     * quitar». Ver {@code ActionBar.AWAITING}. Se lee en el acto.
+     */
+    public static final String AWAITING_HIGHLIGHT = "awaitingHighlight";
+
+    /** El reloj de la partida en la cabecera del rail (Discord, 14-11-2026). Encendido. */
+    public static final String GAME_CLOCK = "gameClock";
+
+    public static boolean gameClock() {
+        return getBool(GAME_CLOCK, true);
+    }
+
+    /**
+     * MODO DESARROLLADOR (Discord, 15-11-2026: "a Dev mode that lets you add
+     * mana, untap, etc for single player"). Apagado de fabrica. Con el, el menu
+     * de pausa de una partida SUELTA contra la IA trae "Dev" con las trampas que
+     * ya tiene Forge ({@code IGameController.cheat()}). Nunca en Ascenso, Quest,
+     * Aventura, draft, torneo, puzzles ni red: ahi ni sale (NeoApp.casualBinder).
+     * En neo.properties: el {@code DEV_MODE_ENABLED} de Forge no se toca.
+     */
+    public static final String DEV_MODE = "devMode";
+
+    /**
+     * LA BARRA DEL JUGADOR AL QUE LE TOCA, ENCENDIDA ENTERA (Discord, 15-11-2026:
+     * "If the player banner could be highlighted instead of just the word turn,
+     * it would be a lot easier to see in my peripheral vision"). Apagado de
+     * fabrica: es la marca :active de siempre (PlayerBar.setActiveTurn), pintada
+     * mucho mas fuerte, para pantallas grandes.
+     */
+    public static final String TURN_BAR_GLOW = "turnBarGlow";
+
+    public static boolean turnBarGlow() {
+        // -Dneo.turnGlow=true: encendido para capturarlo, sin tocar los ajustes.
+        return getBool(TURN_BAR_GLOW, false) || Boolean.getBoolean("neo.turnGlow");
+    }
+
+    public static boolean devMode() {
+        return getBool(DEV_MODE, false);
+    }
+
+    public static boolean awaitingHighlight() {
+        return getBool(AWAITING_HIGHLIGHT, true);
+    }
+
     public static boolean bigHoverCard() {
         return Boolean.getBoolean("neo.bigHoverCard") || getBool(BIG_HOVER_CARD, false);
     }
@@ -742,6 +804,27 @@ public final class NeoSettings {
 
     public static boolean updateCheck() {
         return getBool(UPDATE_CHECK, true);
+    }
+
+    /**
+     * El boton "Actualizar ahora" del aviso de version nueva (09-11-2026,
+     * {@code forge.neo.update.SelfUpdate}): solo en Windows y en el paquete
+     * del {@code .exe}. Encendido de fabrica; en Ajustes, como experimental.
+     */
+    public static final String SELF_UPDATE = "selfUpdate";
+
+    /**
+     * Modo streamer: las IP de las partidas en red no salen en pantalla
+     * ({@code forge.neo.net.StreamerMode}). Apagado de fabrica.
+     */
+    public static final String STREAMER_MODE = "streamerMode";
+
+    public static boolean streamerMode() {
+        return getBool(STREAMER_MODE, false);
+    }
+
+    public static boolean selfUpdate() {
+        return getBool(SELF_UPDATE, true);
     }
 
     /**

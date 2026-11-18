@@ -162,6 +162,13 @@ public class LobbyScreen extends BorderPane
     private NeoLobby.Archenemy lastArchenemy = NeoLobby.Archenemy.OFF;
     private int lastArchenemySeat = -1;
 
+    /** La fila de Planechase (ver {@link #planechaseRow}), igual que la de Archenemy. */
+    private final Button planechaseOff = new Button(NeoText.get("lobby.archenemy.off"));
+    private final Button planechaseOn = new Button(NeoText.get("lobby.planechase.on"));
+    private final Label planechaseNote = new Label();
+    private final VBox planechaseBox = new VBox(6);
+    private boolean lastPlanechase;
+
     private final VBox seatBox = new VBox(8);
     private final VBox chatLines = new VBox(2);
     private final ScrollPane chatScroll = new ScrollPane(chatLines);
@@ -215,7 +222,11 @@ public class LobbyScreen extends BorderPane
 
         final VBox words = new VBox(2, title, status);
 
-        final VBox box = new VBox(10, words, formatRow(), archenemyRow(), eventRow());
+        // Archenemy y Planechase lado a lado: la cabecera no tiene scroll y
+        // cada fila de mas aprieta los asientos.
+        final HBox variants = new HBox(36, archenemyRow(), planechaseRow());
+        variants.setAlignment(Pos.TOP_LEFT);
+        final VBox box = new VBox(10, words, formatRow(), variants, eventRow());
         if (host) {
             box.getChildren().add(addressRow());
         }
@@ -315,6 +326,71 @@ public class LobbyScreen extends BorderPane
         }
         archenemyBox.getChildren().setAll(caption, picks, archenemyNote);
         return archenemyBox;
+    }
+
+    /**
+     * <b>Planechase</b> (Discord, 10-11-2026), encima del modo como Archenemy:
+     * si o no. Manda el anfitrion y el invitado lo lee. Lo que hace de verdad
+     * vive en {@link NeoLobby#setPlanechase} y {@link NeoLobby#preparePlanes}.
+     */
+    private Region planechaseRow() {
+        final Label caption = new Label(NeoText.get("home.planechase"));
+        caption.getStyleClass().add("caption");
+        planechaseNote.getStyleClass().add("mode-tile-note");
+        planechaseNote.setWrapText(true);
+        planechaseNote.setMaxWidth(UiScale.px(420));
+        planechaseNote.setMinHeight(Region.USE_PREF_SIZE);
+        planechaseNote.setText(NeoText.get("lobby.planechase.note"));
+        if (!host) {
+            planechaseBox.getChildren().setAll(caption, planechaseNote);
+            return planechaseBox;
+        }
+        final HBox picks = new HBox(6);
+        picks.setAlignment(Pos.CENTER_LEFT);
+        for (final Button b : new Button[] {planechaseOff, planechaseOn}) {
+            final boolean on = b == planechaseOn;
+            b.getStyleClass().add("segment");
+            b.setMinWidth(Region.USE_PREF_SIZE);
+            if (on) {
+                b.setTooltip(new javafx.scene.control.Tooltip(NeoText.get("home.planechase.tip")));
+            }
+            b.setOnAction(e -> {
+                final GameLobby l = lobby;
+                if (l != null && !l.isMatchActive() && NeoLobby.planechaseOn(l) != on) {
+                    NeoLobby.setPlanechase(l, on);
+                    refresh();
+                }
+            });
+            picks.getChildren().add(b);
+        }
+        planechaseBox.getChildren().setAll(caption, picks, planechaseNote);
+        return planechaseBox;
+    }
+
+    /** Pone al dia la fila de Planechase. Hilo de JavaFX. Como {@link #showArchenemy}. */
+    private void showPlanechase(final GameLobby l) {
+        final boolean on = NeoLobby.planechaseOn(l);
+        final boolean allowed = !forge.neo.net.NeoNetEvent.isLimited(l) && NeoLobby.planechaseAllowed(format);
+        final boolean show = allowed && (host || on);
+        planechaseBox.setVisible(show);
+        planechaseBox.setManaged(show);
+        planechaseOff.pseudoClassStateChanged(SELECTED, !on);
+        planechaseOn.pseudoClassStateChanged(SELECTED, on);
+        planechaseOff.setDisable(failed || l.isMatchActive());
+        planechaseOn.setDisable(failed || l.isMatchActive());
+        planechaseNote.setVisible(on);
+        planechaseNote.setManaged(on);
+    }
+
+    /** Lo que se anuncia en el chat cuando cambia, en el idioma de cada lado. */
+    private void announcePlanechase(final GameLobby l) {
+        final boolean on = NeoLobby.planechaseOn(l);
+        final boolean changed = on != lastPlanechase;
+        lastPlanechase = on;
+        if (!changed || first || forge.neo.net.NeoNetEvent.isLimited(l)) {
+            return;
+        }
+        addChatLine(NeoText.get(on ? "lobby.planechase.changed.on" : "lobby.planechase.changed.off"));
     }
 
     private static String archenemyLabel(final NeoLobby.Archenemy a) {
@@ -696,7 +772,7 @@ public class LobbyScreen extends BorderPane
             final Integer pod = forge.gui.util.SGuiChoose.oneOrNone(
                     NeoText.get("net.event.wizard.pod"), pods,
                     pods.contains(recommended) ? recommended : pods.get(0),
-                    n -> forge.gamemodes.net.NetworkEvent.markSetDefault(
+                    n -> forge.gamemodes.limited.BoosterDraft.markSetDefault(
                             forge.gamemodes.net.NetworkEvent.podSizeLabel(n), n == recommended));
             if (pod == null) {
                 return;
@@ -704,12 +780,12 @@ public class LobbyScreen extends BorderPane
             draft.setPodSize(pod);
 
             final forge.card.DraftOptions.DoublePick byDefault =
-                    forge.gamemodes.net.NetworkEvent.defaultPicksFor(draft, pod);
+                    draft.getDefaultPicks(pod);
             final forge.card.DraftOptions.DoublePick picks = forge.gui.util.SGuiChoose.oneOrNone(
                     NeoText.get("net.event.wizard.picks"),
                     forge.neo.net.NeoNetEvent.pickRules(), byDefault,
-                    rule -> forge.gamemodes.net.NetworkEvent.markSetDefault(
-                            forge.gamemodes.net.NetworkEvent.picksLabel(rule), rule == byDefault));
+                    rule -> forge.gamemodes.limited.BoosterDraft.markSetDefault(
+                            forge.gamemodes.limited.BoosterDraft.picksLabel(rule), rule == byDefault));
             if (picks == null) {
                 return;
             }
@@ -751,6 +827,7 @@ public class LobbyScreen extends BorderPane
         // Archenemy no va con un draft: la partida es la del pool, y en
         // limitado su fila ni se ve (no habria forma de quitarlo).
         NeoLobby.setArchenemy(l, NeoLobby.Archenemy.OFF);
+        NeoLobby.setPlanechase(l, false);
         server.setLimitedMode(true);
     }
 
@@ -983,8 +1060,25 @@ public class LobbyScreen extends BorderPane
      * tres cosas distintas presentadas como una lista, o sea una pregunta
      * disfrazada de informacion.
      */
+    /**
+     * Como volver a pintar cada renglon de direccion al cambiar el modo
+     * streamer. De la pantalla: vive lo que ella (principio 11).
+     */
+    private final List<Runnable> ipRefreshers = new ArrayList<>();
+
     private Region addressRow() {
         final VBox rows = new VBox(4);
+        // Modo streamer: las IP no salen en pantalla (Discord, 09-11-2026). Aqui
+        // mismo, que es donde se ve la direccion, sin salir de la sala.
+        final javafx.scene.control.CheckBox streamer =
+                new javafx.scene.control.CheckBox(NeoText.get("streamer.toggle"));
+        streamer.getStyleClass().add("neo-check");
+        streamer.setSelected(forge.neo.net.StreamerMode.on());
+        streamer.setOnAction(e -> {
+            forge.neo.net.StreamerMode.set(streamer.isSelected());
+            ipRefreshers.forEach(Runnable::run);
+        });
+        rows.getChildren().add(streamer);
         final List<String[]> local = NeoOnline.localAddresses();
         if (local.isEmpty()) {
             rows.getChildren().add(addressLine(
@@ -1187,8 +1281,32 @@ public class LobbyScreen extends BorderPane
      * es la de casa) y un icono hay que aprenderselo.
      */
     private Region addressLine(final String text, final String address, final boolean best) {
-        final Label label = new Label(text);
+        final Label label = new Label();
         label.getStyleClass().add(best ? "lobby-best" : "mode-tile-note");
+
+        // Modo streamer: tapada, con su "Mostrar" por si quieres mirarla fuera
+        // de camara. "Copiar" copia SIEMPRE la de verdad: es como se pasa por
+        // privado sin que se vea.
+        final boolean[] revealed = {false};
+        final Button show = new Button();
+        show.getStyleClass().add("btn-secondary");
+        show.setMinWidth(Region.USE_PREF_SIZE);
+        final Runnable paint = () -> {
+            final boolean on = forge.neo.net.StreamerMode.on();
+            if (!on) {
+                revealed[0] = false;
+            }
+            label.setText(on && !revealed[0] ? forge.neo.net.StreamerMode.mask(text) : text);
+            show.setText(NeoText.get(revealed[0] ? "streamer.hide" : "streamer.show"));
+            show.setVisible(on);
+            show.setManaged(on);
+        };
+        show.setOnAction(e -> {
+            revealed[0] = !revealed[0];
+            paint.run();
+        });
+        ipRefreshers.add(paint);
+        paint.run();
 
         final Button copy = new Button(NeoText.get("lobby.copy"));
         copy.getStyleClass().add("btn-secondary");
@@ -1198,7 +1316,7 @@ public class LobbyScreen extends BorderPane
             addChatLine(NeoText.get("lobby.copied"));
         });
 
-        final HBox row = new HBox(10, label, copy);
+        final HBox row = new HBox(10, label, show, copy);
         row.setAlignment(Pos.CENTER_LEFT);
         return row;
     }
@@ -1880,6 +1998,11 @@ public class LobbyScreen extends BorderPane
                 if (schemes > 0) {
                     System.out.println("[lobby] esquemas al azar para " + schemes + " archienemigo(s)");
                 }
+                // Planechase: lo mismo con el mazo planar de cada uno.
+                final int planes = NeoLobby.preparePlanes(l);
+                if (planes > 0) {
+                    System.out.println("[lobby] mazo planar al azar para " + planes + " jugador(es)");
+                }
                 final Runnable go = l.startGame();
                 if (go == null) {
                     // startGame() ya ha dicho por que con su propio aviso.
@@ -1915,6 +2038,10 @@ public class LobbyScreen extends BorderPane
             if (!archenemy.isBlank()) {
                 NeoLobby.setArchenemy(lobby, "all".equalsIgnoreCase(archenemy.trim())
                         ? NeoLobby.Archenemy.ALL : NeoLobby.Archenemy.ONE);
+            }
+            // -Dneo.lobby.planechase=true: lo mismo con Planechase.
+            if (Boolean.getBoolean("neo.lobby.planechase")) {
+                NeoLobby.setPlanechase(lobby, true);
             }
         }
         refresh();
@@ -1988,6 +2115,7 @@ public class LobbyScreen extends BorderPane
                 addChatLine(NeoText.get("lobby.format.changed", format.getLabel()));
             }
             announceArchenemy(l);
+            announcePlanechase(l);
             // Hasta que no hay asientos, lo que se esta leyendo no es el modo
             // de la sala: es el lobby vacio del invitado, que nace sin
             // variantes (o sea "Estandar") y se rellena cuando llega el primer
@@ -1996,6 +2124,7 @@ public class LobbyScreen extends BorderPane
             first = l.getNumberOfSlots() == 0;
             showFormat(l);
             showArchenemy(l);
+            showPlanechase(l);
             showEvent(l);
             rebuildSeats();
             status.setText(statusText(l));

@@ -353,6 +353,16 @@ public class NeoApp extends Application implements SettingsPanel.Host {
             } catch (final RuntimeException e) {
                 System.err.println("[neo] Discord: " + e);
             }
+            // AL SALIR DE LA MESA, LA MUSICA DE LOS MENUS (Discord, 15-11-2026:
+            // "When you finish a game and go back to the menu, the battle music
+            // playlist continues to play ... Only way to fix is to restart").
+            // La de partida la pone el motor (HostedMatch.startMatch) y nadie la
+            // quitaba: solo se pedia la de menus al arrancar. Aqui, el sitio por
+            // el que pasa toda salida de la mesa (principio 8). Un Bo3 no cambia
+            // de raiz entre partidas, y pedir la misma lista otra vez no hace nada.
+            if (old instanceof forge.neo.ui.TableScreen && !(root instanceof forge.neo.ui.TableScreen)) {
+                forge.neo.look.NeoMusic.playMenus();
+            }
         });
 
         // Si hay una version nueva en itch.io (pedido el 28-09-2026). En su
@@ -363,6 +373,20 @@ public class NeoApp extends Application implements SettingsPanel.Host {
         // Ver forge.neo.update.NeoUpdate.
         if (snapshotPath == null || System.getProperty("neo.update.fake") != null) {
             forge.neo.update.NeoUpdate.start();
+        }
+        // Y las notas del parche, igual: en una captura no se piden (salvo
+        // forzadas con -Dneo.patchnotes.version, que es para capturarlas).
+        if (snapshotPath != null) {
+            forge.neo.ui.MainMenu.skipPatchNotes();
+        }
+        // Si se acaba de actualizar desde dentro (o quedo una bajada sin poner),
+        // el menu lo dice. Lee un fichero de .neo-update y limpia de fondo.
+        // Ver forge.neo.update.SelfUpdate.
+        // Es adorno: pase lo que pase aqui, el juego arranca igual.
+        try {
+            forge.neo.update.UpdateFlow.atStartup();
+        } catch (final Throwable e) {
+            System.err.println("[neo] actualizar: " + e);
         }
 
         // En un Mac, Ctrl+clic es el clic derecho. Fuera de un Mac no hace nada.
@@ -754,7 +778,11 @@ public class NeoApp extends Application implements SettingsPanel.Host {
                     debug.mockMultiBoard(deck);
                 }
                 if (args.contains("--mock-pause")) {
-                    togglePauseMenu();
+                    final PauseMenu mockMenu = openPauseMenu(true);
+                    // -Dneo.dev.open=true (con -Dneo.dev.mock=true): ya dentro de "Dev".
+                    if (Boolean.getBoolean("neo.dev.open") && mockMenu != null) {
+                        mockMenu.showDevForTest();
+                    }
                 }
                 if (args.contains("--mock-log")) {
                     // El registro con cartas (Discord, 17-10-2026): lineas de
@@ -1427,7 +1455,7 @@ public class NeoApp extends Application implements SettingsPanel.Host {
         } else if (optionOf(args, "--draft-cube") != null) {
             // --draft-cube=Nombre exacto: abre sobres de ESE cubo, sin pasar
             // por el menu ni por la pantalla de eleccion.
-            draft.startNewDraftCube(optionOf(args, "--draft-cube"));
+            draft.startNewDraftCube(optionOf(args, "--draft-cube"), Boolean.getBoolean("neo.draft.cubeCommander"));
         } else if (args.contains("--draft-run")) {
             // El marcador del evento en curso, si lo hay.
             final forge.neo.draft.DraftRun run = forge.neo.draft.DraftRun.current();
@@ -2129,6 +2157,26 @@ public class NeoApp extends Application implements SettingsPanel.Host {
                     }
                     System.out.println("[mesa] Espacio (dialogo antes: " + shown + ", despues: "
                             + table.getOverlay().isShowing() + ")");
+                    return;
+                }
+                // "z:Nombre": clica esa carta DENTRO del visor de zona abierto
+                // (elegir varios del cementerio, Nethroi: Discord 10-11-2026).
+                if (step.startsWith("z:")) {
+                    final String want = step.substring(2);
+                    for (final javafx.scene.Node n : table.getMenuOverlay().lookupAll(".card")) {
+                        if (n instanceof CardNode cn && cn.getCard() != null
+                                && want.equalsIgnoreCase(cn.getCard().getName())
+                                && cn.getOnMouseClicked() != null) {
+                            System.out.println("[mesa] clic en " + want + " dentro de la zona");
+                            javafx.event.Event.fireEvent(cn, new javafx.scene.input.MouseEvent(
+                                    javafx.scene.input.MouseEvent.MOUSE_CLICKED, 0, 0, 0, 0,
+                                    javafx.scene.input.MouseButton.PRIMARY, 1,
+                                    false, false, false, false, true, false, false, true, false, true, null));
+                            return;
+                        }
+                    }
+                    System.out.println("[mesa] " + want + " no esta en ningun visor de zona abierto ("
+                            + (table.getMenuOverlay().isShowing() ? "hay uno" : "no hay ninguno") + ")");
                     return;
                 }
                 if (step.equals("@ok")) {
@@ -3403,6 +3451,9 @@ public class NeoApp extends Application implements SettingsPanel.Host {
      * <p>Va en su propia capa, encima de la de los dialogos: si el motor estaba
      * esperando una respuesta, su dialogo sigue ahi al cerrar el menu.
      */
+    /** La partida suelta en curso (startLiveGame), o null: ver devCheats. */
+    private TableBinder casualBinder;
+
     private void togglePauseMenu() {
         if (table.getMenuOverlay().isShowing()) {
             table.getMenuOverlay().hide();
@@ -3456,6 +3507,20 @@ public class NeoApp extends Application implements SettingsPanel.Host {
             public boolean hasSavedOrders() {
                 final forge.neo.match.NeoMatchUI ui = binder == null ? null : binder.getMatchUi();
                 return ui != null && ui.hasSavedOrders();
+            }
+
+            @Override
+            public forge.interfaces.IDevModeCheats devCheats() {
+                // -Dneo.dev.mock=true: con --mock-pause, el menu Dev con trampas que no hacen nada.
+                if (Boolean.getBoolean("neo.dev.mock")) {
+                    return forge.interfaces.IDevModeCheats.NO_CHEAT;
+                }
+                if (!NeoSettings.devMode() || binder == null || binder != casualBinder) {
+                    return null;
+                }
+                final forge.neo.match.NeoMatchUI ui = binder.getMatchUi();
+                final forge.interfaces.IGameController c = ui == null ? null : ui.getGameController();
+                return c == null ? null : c.cheat();
             }
 
             @Override
@@ -4716,6 +4781,16 @@ public class NeoApp extends Application implements SettingsPanel.Host {
         home = new HomeScreen(format, format.decks(), cardWidth * 1.7,
                 this::startFromHome, this::showMainMenu, this::showDeckBuilder,
                 () -> showNetDecks(format));
+        // Un mazo importado desde el selector que no se puede guardar tal cual
+        // (cartas que no valen): al constructor, con la lista dentro y sin guardar.
+        home.setOnEditImported(editor -> {
+            builder = new DeckBuilderScreen(editor, cardWidth, () -> {
+                builder = null;
+                showHome(format);
+            });
+            scene.setRoot(builder);
+            applyScale();
+        });
         scene.setRoot(home);
         applyScale();
         // Si se acaba de apartar algun mazo que no se podia leer, se dice.
@@ -4952,12 +5027,39 @@ public class NeoApp extends Application implements SettingsPanel.Host {
      *
      * @param backToHome si al terminar hay que volver a la pantalla de inicio
      */
+    /**
+     * Los asientos de una partida suelta. Two-Headed Giant (16-11-2026) va
+     * SOLO: decide los equipos (de dos en dos) y Forge no lo junta con
+     * Planechase ni con Archenemy, asi que con el puesto esos dos se ignoran.
+     * Si no, Planechase (08-10-2026) ENCIMA de los equipos, y Archenemy
+     * (11-10-2026) entre los dos: decide los equipos, y Planechase pone los
+     * planos encima.
+     */
+    private NeoGame.Seating seatingFor(final NeoFormat format, final int opponents) {
+        if (forge.neo.match.TwoHeadedGiant.applies(NeoSettings.twoHeadedGiant(),
+                format.getGameType(), opponents)) {
+            return forge.neo.match.TwoHeadedGiant.wrap(format, null, true, opponents);
+        }
+        return forge.neo.match.Planechase.wrap(format,
+                forge.neo.match.Archenemy.wrap(format,
+                        forge.neo.match.NeoTeams.seating(format, lastTeams),
+                        // Solo a cuatro: es uno contra un equipo.
+                        NeoSettings.archenemy()
+                                && opponents >= forge.neo.match.Archenemy.MIN_OPPONENTS,
+                        NeoSettings.archenemyWho()),
+                NeoSettings.planechase(), NeoSettings.planechaseShared());
+    }
+
     private void startLiveGame(final Deck deck, final int opponents,
                                final NeoMatchUI.Mode mode, final int timeout,
                                final boolean verbose, final String aiProfile,
                                final boolean backToHome) {
         final TableBinder liveBinder = new TableBinder(table);
         this.binder = liveBinder;
+        // La partida SUELTA jugada por ti: la unica en la que el menu de pausa
+        // ofrece el modo desarrollador. Ascenso, Quest, draft, torneo, puzzles y
+        // red no pasan por aqui (ver NeoSettings.DEV_MODE).
+        casualBinder = mode == NeoMatchUI.Mode.HUMAN ? liveBinder : null;
         final boolean autoMana = NeoSettings.autoPayMana() || Boolean.getBoolean("neo.autoPay");
         final NeoFormat format = lastFormat;
         table.setPrompt(forge.neo.NeoText.get("app.preparing"));
@@ -4986,17 +5088,8 @@ public class NeoApp extends Application implements SettingsPanel.Host {
                         liveBinder, aiProfile, autoMana, format, lastOpponentDecks,
                         // -Dneo.bestOf=3: forzarlo para capturar (sin tocar los ajustes).
                         mode == NeoMatchUI.Mode.HUMAN ? Integer.getInteger("neo.bestOf", NeoSettings.bestOf(format)) : 1,
-                        // Planechase (08-10-2026), ENCIMA de los equipos: envuelve.
-                        // Y Archenemy (11-10-2026) entre los dos: decide los
-                        // equipos, y Planechase pone los planos encima.
-                        forge.neo.match.Planechase.wrap(format,
-                                forge.neo.match.Archenemy.wrap(format,
-                                        forge.neo.match.NeoTeams.seating(format, lastTeams),
-                                        // Solo a cuatro: es uno contra un equipo.
-                                        NeoSettings.archenemy()
-                                                && opponents >= forge.neo.match.Archenemy.MIN_OPPONENTS,
-                                        NeoSettings.archenemyWho()),
-                                NeoSettings.planechase(), NeoSettings.planechaseShared()));
+                        // Equipos, Archenemy, Planechase o Two-Headed Giant.
+                        seatingFor(format, opponents));
                 if (r.exit != null) {
                     exit = r.exit;
                 }
@@ -5005,6 +5098,11 @@ public class NeoApp extends Application implements SettingsPanel.Host {
                 e.printStackTrace();
             } finally {
                 forge.neo.match.FriendlyAttacks.disarm();
+                Platform.runLater(() -> {
+                    if (casualBinder == liveBinder) {
+                        casualBinder = null;
+                    }
+                });
                 // play() no vuelve hasta que el match se cierra de verdad: al
                 // ganar o perder, o al salir desde el menu de pausa.
                 if (backToHome) {

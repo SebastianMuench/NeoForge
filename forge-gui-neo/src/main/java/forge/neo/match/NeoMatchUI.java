@@ -833,7 +833,7 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
     private void rememberAttackPlayer(final PlayerView player) {
         final GameView gv = getGameView();
         if (gv == null || player == null || isMe(player) || payingMana || isSelecting() || getSelectionMax() > 0
-                || !isMe(gv.getPlayerTurn()) || !player.isOpponentOf(gv.getPlayerTurn())) return;
+                || !isMyTurn(gv) || !player.isOpponentOf(gv.getPlayerTurn())) return;
         final PhaseType phase = gv.getPhase();
         if (phase != PhaseType.MAIN1 && phase != PhaseType.COMBAT_BEGIN
                 && phase != PhaseType.COMBAT_DECLARE_ATTACKERS) return;
@@ -983,7 +983,7 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
         if (gv == null || gv.getPhase() != PhaseType.COMBAT_DECLARE_ATTACKERS) {
             return false;
         }
-        return !payingMana && !isSelecting() && getSelectionMax() <= 0 && isMe(gv.getPlayerTurn());
+        return !payingMana && !isSelecting() && getSelectionMax() <= 0 && isMyTurn(gv);
     }
 
     /**
@@ -1065,13 +1065,14 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
         final PlayerView chosen = attackPlayerFor(card);
         if (chosen != null) {
             lastClicked = card;
-            respondLater(() -> {
-                // Revalidate when the queued input runs: a phase/turn may have changed.
-                if (!chosen.equals(attackPlayerFor(card))) return;
-                getGameController().selectPlayer(chosen, null);
-                if (!isHighlighted(chosen)) return; // engine rejected this defender
-                getGameController().selectCard(card, null, null);
-            });
+            // Revalidate when the queued input runs: a phase/turn may have changed.
+            respondInTwoSteps(() -> {
+                if (chosen.equals(attackPlayerFor(card))) {
+                    getGameController().selectPlayer(chosen, null);
+                }
+            }, () -> chosen.equals(attackPlayerFor(card))
+                    && isHighlighted(chosen), // engine rejected this defender
+                    () -> getGameController().selectCard(card, null, null));
             return;
         }
 
@@ -1110,9 +1111,11 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
         final CardView blocked = attackerToSelectFirst(card);
         if (blocked != null) {
             clickTrace(card, "quitar bloqueo");
-            respondLater(() -> getGameController().selectCard(blocked, null, null));
             lastClicked = card;
-            respondLater(() -> getGameController().selectCard(card, null, null));
+            // Dos ordenes: en red, la segunda espera a la respuesta de la primera.
+            respondInTwoSteps(() -> getGameController().selectCard(blocked, null, null),
+                    () -> true,
+                    () -> getGameController().selectCard(card, null, null));
             return;
         }
 
@@ -2310,18 +2313,14 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
         }
         if (target instanceof PlayerView player) {
             rememberAttackPlayer(player);
-            respondLater(() -> {
-                getGameController().selectPlayer(player, null);
-                if (attacking && !isHighlighted(player)) return;
-                getGameController().selectCard(source, null, null);
-            });
+            respondInTwoSteps(() -> getGameController().selectPlayer(player, null),
+                    () -> !attacking || isHighlighted(player),
+                    () -> getGameController().selectCard(source, null, null));
         } else if (target instanceof CardView card && card.getId() != source.getId()) {
             if (isDeclaringAttackers()) chosenAttackPlayer = null;
-            respondLater(() -> {
-                getGameController().selectCard(card, null, null);
-                if (attacking && !isHighlighted(card)) return;
-                getGameController().selectCard(source, null, null);
-            });
+            respondInTwoSteps(() -> getGameController().selectCard(card, null, null),
+                    () -> !attacking || isHighlighted(card),
+                    () -> getGameController().selectCard(source, null, null));
         }
     }
 
@@ -2405,7 +2404,9 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
         // isLocalPlayer lo trae AbstractGuiGame: sabe que asientos maneja esta
         // interfaz. Comparar con el jugador de la barra de abajo funcionaria casi
         // siempre y fallaria justo donde importa (espectador, varios asientos).
-        final boolean yours = isLocalPlayer(player);
+        // Two-Headed Giant: el motor anuncia a UNO del equipo (teamLead), que
+        // puede ser tu companyero; el turno de tu equipo es tuyo.
+        final boolean yours = isLocalPlayer(player) || localTeammate(player);
         final String who = nameOf(player);
         final int turn = getGameView() == null ? 0 : getGameView().getTurn();
         final int round = shownRound(getGameView());
@@ -2611,7 +2612,8 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
                 // Si te paras aqui: las mismas listas que mira isUiSetToSkipPhase.
                 final PlayerView turnOf = gv.getPlayerTurn();
                 d.phase(gv, interactive() && phase != null
-                        ? (turnOf == null || isLocalPlayer(turnOf) ? stops : theirStops).contains(phase)
+                        ? (turnOf == null || isLocalPlayer(turnOf) || localTeammate(turnOf)
+                                ? stops : theirStops).contains(phase)
                         : null);
             }
             // De paso, el turno que se ensenya en Discord. Aqui y no en un
@@ -3931,6 +3933,50 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
      * o el "te toca": con dos personas, "mio" es del que tiene el turno de
      * decidir, no de cualquiera de las dos.
      */
+    /**
+     * Si el turno es TUYO. En Two-Headed Giant (16-11-2026) los dos de un
+     * equipo comparten turno y el motor publica como "del turno" solo a uno
+     * ({@code PhaseHandler.teamLead}), que puede ser tu companyero: el turno de
+     * tu equipo es tuyo (te toca atacar, la fase principal es tuya, etc.).
+     * Sin 2HG {@code sharesTeamWith} es solo uno mismo y esto es
+     * {@code isMe(gv.getPlayerTurn())}, como siempre.
+     */
+    private boolean isMyTurn(final GameView gv) {
+        final PlayerView turn = gv == null ? null : gv.getPlayerTurn();
+        if (turn == null) {
+            return false;
+        }
+        if (isMe(turn)) {
+            return true;
+        }
+        if (gv.getPlayers() == null) {
+            return false;
+        }
+        for (final PlayerView p : gv.getPlayers()) {
+            if (isMe(p) && p.sharesTeamWith(turn)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Si {@code p} juega en tu equipo de Two-Headed Giant: sus paradas de fase
+     * son las tuyas, porque su turno es el tuyo. Sin 2HG, nunca.
+     */
+    private boolean localTeammate(final PlayerView p) {
+        final GameView gv = getGameView();
+        if (p == null || gv == null || gv.getPlayers() == null) {
+            return false;
+        }
+        for (final PlayerView q : gv.getPlayers()) {
+            if (q.getId() != p.getId() && isLocalPlayer(q) && q.sharesTeamWith(p)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private boolean isMe(final PlayerView p) {
         if (p == null) {
             return false;
@@ -3994,7 +4040,7 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
         if (!hotSeat() || asking == null) {
             return isUiSetToSkipPhase(turn, phase);
         }
-        final boolean mine = turn == null || turn.getId() == asking.getId();
+        final boolean mine = turn == null || turn.getId() == asking.getId() || asking.sharesTeamWith(turn);
         return !(mine ? stops : theirStops).contains(phase);
     }
 
@@ -4204,7 +4250,7 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
      * Decide el motor al clicar (ZoneViewer.letTry; Discord, 31-10-2026).
      */
     public boolean mayTryOutside(final CardView card) {
-        if (card == null || !interactive() || finished.get() || card.isFaceDown()) {
+        if (card == null || !interactive() || finished.get()) {
             return false;
         }
         final forge.game.zone.ZoneType zone = card.getZone();
@@ -4212,6 +4258,20 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
             return false;
         }
         final PlayerView me = localPlayer();
+        // LO QUE EL MOTOR DICE QUE PUEDES JUGAR desde fuera, aunque sea del rival
+        // y este boca abajo: lo robado por Gonti o Black Cat (Discord,
+        // 11-11-2026: «al clicarla no pasaba nada»). La lista es la del motor,
+        // asi que no se deja intentar nada que no te haya dado permiso.
+        if (me != null && me.getFlashback() != null) {
+            for (final CardView cv : me.getFlashback()) {
+                if (cv != null && cv.getId() == card.getId()) {
+                    return true;
+                }
+            }
+        }
+        if (card.isFaceDown()) {
+            return false;
+        }
         final boolean mine = me != null && card.getOwner() != null && card.getOwner().getId() == me.getId();
         if (mine && !isPlayableOutside(card)) {
             explainNotPlayable(card, me);
@@ -4400,7 +4460,7 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
                 return true;
             }
             final PhaseType phase = gv.getPhase();
-            return isMe(gv.getPlayerTurn()) && phase != null && phase.isMain()
+            return isMyTurn(gv) && phase != null && phase.isMain()
                     && (gv.getStack() == null || gv.getStack().isEmpty());
         } catch (final RuntimeException e) {
             // Se lee el motor desde el hilo de interfaz: si justo esta moviendo
@@ -4474,7 +4534,7 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
         final Integer turn = plotted.get(card.getId());
         final PhaseType phase = gv.getPhase();
         return turn != null && gv.getTurn() > turn
-                && isMe(gv.getPlayerTurn())
+                && isMyTurn(gv)
                 && phase != null && phase.isMain()
                 && (gv.getStack() == null || gv.getStack().isEmpty());
     }
@@ -4640,6 +4700,15 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
         // (itch.io, 27-10-2026). Ver CircledColors.
         if (ending != Ending.REPLAY && getGameView() != null) {
             CircledColors.watch(getGameView().getGame());
+            // La IA atascada pensando (Discord, 11-11-2026, Teval): se apunta
+            // en que se queda y se avisa en la mesa. Ver AiStallWatch.
+            final forge.game.Game watched = getGameView().getGame();
+            final forge.neo.ui.TableScreen t = table;
+            AiStallWatch.watch(() -> AiStallWatch.gameLine(watched), report -> {
+                if (t != null) {
+                    uiRunLater(() -> t.showNotice(NeoText.get("match.aiStalled")));
+                }
+            });
         }
         // En una mesa de cuatro de Ascenso, si caes se acaba la partida: Forge
         // la seguiria entre las IA. Ver AscentTableEnd. Y en las de la Quest
@@ -4689,6 +4758,18 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
         uiRunLater(() -> table.forgetEngineDialogs());
         uiRunLater(() -> table.getActionBar().setRepeatSelection(false, false, null));
         gameOverShowing = false;
+        // Y el "he pedido salir" de la anterior (Discord, 14-11-2026: en red,
+        // el invitado solo veia el resultado de la PRIMERA partida). El
+        // invitado usa UN NeoMatchUI para toda la sesion (el cliente de Forge
+        // lo crea una vez); al dar "Volver" en la pantalla de fin quedaba
+        // exitAction = MENU, y en la partida siguiente finishGame lo tomaba
+        // por "ya se ha ido" y cerraba sin ensenyar nada. Al anfitrion no le
+        // pasa: NetHostedMatch le hace uno nuevo en cada partida.
+        exitAction = null;
+        // El reloj de la partida (Discord, 14-11-2026), desde cero en cada una.
+        // En una repeticion no: seria el tiempo que llevas mirandola.
+        final boolean clockOn = !isReplay() && forge.neo.NeoSettings.gameClock();
+        uiRunLater(() -> table.getPhaseRail().startClock(clockOn));
         closeDeferred = false;
         // El aviso de "el motor se ha muerto" es de un solo uso: si no se
         // rearma aqui, la segunda partida se rompe en silencio.
@@ -4946,6 +5027,7 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
     public void afterGameEnd() {
         super.afterGameEnd();
         finished.set(true);
+        AiStallWatch.stop();
         // La marca se pone SIEMPRE, aunque nadie escuche: es tambien lo que
         // mira el vigilante de "salir" para saber si la partida se cerro de
         // verdad.
@@ -5363,6 +5445,7 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
         }
         final boolean showCancel = cancelLabel != null && !cancelLabel.isBlank();
         ui.runLater(() -> {
+            table.getActionBar().setAwaitingHighlight(false);
             table.getActionBar().setButtons(ReplayText.label(okLabel),
                     showCancel ? ReplayText.label(cancelLabel) : " ", okEnabled, cancelEnabled && showCancel);
             table.getActionBar().setPlayerChoices(null);
@@ -5507,7 +5590,7 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
             return "";
         }
         final PlayerView active = gv.getPlayerTurn();
-        final boolean mine = active != null && isMe(active);
+        final boolean mine = isMyTurn(gv);
 
         final StringBuilder sb = new StringBuilder();
         sb.append(mine ? NeoText.get("turn.yours")
@@ -5950,7 +6033,7 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
         }
         final int mode = forge.neo.NeoSettings.confirmPhaseMode();
         final GameView gv = getGameView();
-        if (mode <= 0 || gv == null || !isMe(gv.getPlayerTurn())) {
+        if (mode <= 0 || gv == null || !isMyTurn(gv)) {
             return false;
         }
         final PhaseType phase = gv.getPhase();
@@ -6024,7 +6107,7 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
         if (!toCombat && (phase != PhaseType.MAIN2 || mode < 2)) {
             return false;
         }
-        if (!isMe(gv.getPlayerTurn())) {
+        if (!isMyTurn(gv)) {
             return false;
         }
         if (payingMana || isSelecting() || getSelectionMax() > 0 || topOfStack() != null) {
@@ -6415,6 +6498,7 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
     @Override
     public void updateButtons(final PlayerView owner, final String okLabel, final String cancelLabel,
                               final boolean okEnabled, final boolean cancelEnabled, final boolean focusOk) {
+        hostReplies.incrementAndGet();
         if (isReplay()) {
             replayButtons(okLabel, cancelLabel, okEnabled, cancelEnabled);
             return;
@@ -6467,14 +6551,15 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
                 pendingBlocker = null;
                 pendingBlockAttacker = null;
                 lastClicked = blockWith;
-                respondLater(() -> {
-                    // Primero el atacante (InputBlock lo hace "el actual"),
-                    // luego el bloqueador: el mismo orden que el arrastre.
-                    if (against != null) {
-                        getGameController().selectCard(against, null, null);
-                    }
-                    getGameController().selectCard(blockWith, null, null);
-                });
+                // Primero el atacante (InputBlock lo hace "el actual"),
+                // luego el bloqueador: el mismo orden que el arrastre.
+                if (against != null) {
+                    respondInTwoSteps(() -> getGameController().selectCard(against, null, null),
+                            () -> true,
+                            () -> getGameController().selectCard(blockWith, null, null));
+                } else {
+                    respondLater(() -> getGameController().selectCard(blockWith, null, null));
+                }
             } else if (pruneView != null && pruneView.getPhase() != PhaseType.COMBAT_DECLARE_ATTACKERS
                     && pruneView.getPhase() != PhaseType.COMBAT_DECLARE_BLOCKERS) {
                 pendingBlocker = null;
@@ -7509,6 +7594,7 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
      */
     @Override
     public void setSelection(final forge.gamemodes.match.Selection selection) {
+        hostReplies.incrementAndGet();
         final forge.gamemodes.match.Selection prev = getSelection();
         super.setSelection(selection);
         actionableChanged();
@@ -7517,6 +7603,18 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
                 selectionEnded();
             } else {
                 selectionStarted(selection.cards(), selection.min(), selection.max());
+            }
+        } else if (!selection.cards().isEmpty() && pickedOffBoard(prev, selection)) {
+            // ELECCION DE VARIOS FUERA DE LA MESA (Nethroi, Discord
+            // 10-11-2026: "can't pick multiple creatures to return from
+            // graveyard"). Clicar una carta en el visor de zona lo cierra
+            // (TableScreen.pickedInZone), y la eleccion seguia abierta sin que
+            // nada lo dijera: para el segundo habia que volver a abrir el
+            // cementerio a mano. Si lo que acaba de cambiar es de una zona
+            // escondida y aun se puede elegir, se vuelve a abrir, con lo ya
+            // elegido marcado (ZoneViewer.markPicked).
+            if (showSelectionZone(selection.cards())) {
+                selectionZoneShown.set(true);
             }
         }
         // La marca es la respuesta del motor al clic del piloto. Ver pilotClicks.
@@ -7711,6 +7809,21 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
         }, "neo-stack-targets");
         t.setDaemon(true);
         t.start();
+    }
+
+    /** Si entre las dos lo elegido ha cambiado en una carta de fuera de la mesa (cementerio, exilio...). */
+    private static boolean pickedOffBoard(final forge.gamemodes.match.Selection prev,
+                                          final forge.gamemodes.match.Selection now) {
+        for (final forge.trackable.TrackableObject e : com.google.common.collect.Sets.symmetricDifference(
+                new java.util.HashSet<>(prev.chosen()), new java.util.HashSet<>(now.chosen()))) {
+            if (e instanceof CardView cv) {
+                final ZoneType z = cv.getZone();
+                if (z != null && z != ZoneType.Battlefield && z != ZoneType.Hand && z != ZoneType.Stack) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /** Empieza una eleccion de cartas (lo que antes era {@code setSelectables}). */
@@ -8016,6 +8129,67 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
      */
     /** Cuantas respuestas han reventado en el motor en esta partida (para el registro). */
     private final AtomicInteger droppedResponses = new AtomicInteger();
+
+    /** Cuantas veces ha contestado el motor (botones o seleccion): ver {@link #respondInTwoSteps}. */
+    private final java.util.concurrent.atomic.AtomicInteger hostReplies = new java.util.concurrent.atomic.AtomicInteger();
+
+    /**
+     * DOS ORDENES SEGUIDAS AL MOTOR (elegir a quien atacas y luego la criatura;
+     * el atacante y luego el bloqueador). En local van una detras de otra, como
+     * siempre.
+     *
+     * <p><b>Como invitado en red, la segunda espera a que el anfitrion conteste
+     * a la primera</b> (Discord, 11-11-2026, con los registros de los dos: cartas
+     * grises y flechas de ataque que no salian al declarar ataques en red). El
+     * anfitrion atiende cada orden del invitado en un hilo de fondo
+     * ({@code GameProtocolHandler} → {@code FThreads.invokeInBackgroundThread}),
+     * asi que dos mandadas con 1 ms de diferencia corrian A LA VEZ: las dos
+     * sincronizaban la mesa con el invitado al mismo tiempo, el registro de "lo
+     * que ya tiene" reventaba ({@code ConcurrentModificationException} en
+     * {@code DeltaSyncManager.collectDeltas}, 46 veces en una partida) y el
+     * siguiente envio le mandaba la partida entera como nueva: cartas en gris
+     * mientras se rellenaban, sumas de control que no cuadraban y la partida
+     * entera pedida otra vez. Y {@code stillWanted} (el brillo del defensor) se
+     * miraba antes de que el anfitrion lo hubiera puesto, asi que a veces la
+     * segunda ni se mandaba: la flecha que no salia.
+     */
+    private void respondInTwoSteps(final Runnable first, final java.util.function.BooleanSupplier stillWanted,
+                                   final Runnable second) {
+        if (!isNetGuest()) {
+            respondLater(() -> {
+                first.run();
+                if (stillWanted.getAsBoolean()) {
+                    second.run();
+                }
+            });
+            return;
+        }
+        respondLater(() -> {
+            final int before = hostReplies.get();
+            first.run();
+            final Thread wait = new Thread(() -> {
+                final long until = System.currentTimeMillis() + 1500;
+                try {
+                    while (hostReplies.get() == before && System.currentTimeMillis() < until) {
+                        Thread.sleep(20);
+                    }
+                    // Lo que el anfitrion manda detras (la seleccion, el combate)
+                    // llega en el mismo instante: un respiro para que entre todo.
+                    Thread.sleep(120);
+                } catch (final InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+                respondLater(() -> {
+                    if (stillWanted.getAsBoolean()) {
+                        second.run();
+                    }
+                });
+            }, "neo-two-steps");
+            wait.setDaemon(true);
+            wait.start();
+        });
+    }
 
     private void respondLater(final Runnable action) {
         decisions.incrementAndGet();
@@ -9349,7 +9523,7 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
             return null;
         }
         final GameView gv = getGameView();
-        if (gv == null || !isMe(gv.getPlayerTurn())
+        if (gv == null || !isMyTurn(gv)
                 || (gv.getPhase() != PhaseType.MAIN1 && gv.getPhase() != PhaseType.MAIN2)
                 || (gv.getStack() != null && !gv.getStack().isEmpty())) {
             return null;
@@ -10296,7 +10470,7 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
         }
         // El motor pasa el jugador del TURNO (PlayerControllerHuman), no a quien
         // pregunta: con eso se elige la lista.
-        final boolean mine = player == null || isLocalPlayer(player);
+        final boolean mine = player == null || isLocalPlayer(player) || localTeammate(player);
         if ((mine ? stops : theirStops).contains(phase)) {
             // Con parada ya tienes prioridad: solo se apunta lo que se puede
             // lanzar desde fuera de la mano, para no parar luego por ello.
