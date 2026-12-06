@@ -61,10 +61,9 @@ public final class AscentRun {
      * El nodo cuya partida esta EN CURSO, o null (Ana, 28-10-2026). Se apunta
      * en disco justo antes de jugarla y se borra al acabar. Si al volver al
      * modo sigue puesto, el juego se cerro a mitad — a lo bruto, que salir
-     * por Escape ya cuenta como perder — y la partida cuenta como perdida: si
-     * no, cerrar el juego cuando vas perdiendo seria repetir el nodo. Que el
-     * motor reviente con el juego abierto si deja repetirlo: eso el jugador
-     * no lo puede provocar.
+     * por Escape ya cuenta como perder. Hasta el 29-11-2026 eso costaba la
+     * run; desde entonces el combate se repite, como en Slay the Spire (Ana:
+     * Android cierra el juego en segundo plano y se perdian runs).
      */
     private String fighting;
     private final Set<String> clearedNodes = new LinkedHashSet<>();
@@ -124,6 +123,25 @@ public final class AscentRun {
      * de antes, {@code false}: eran todas 1 contra 1.
      */
     private boolean melee;
+
+    /**
+     * <b>Con copias</b> (Discord, 17-11-2026: <i>"Is there any chance to allow
+     * for duplicates in commander mode... its a roguelike so why not?"</i>):
+     * el premio te puede ofrecer otra vez una carta que ya llevas, hasta
+     * {@link AscentRewards#COPIES} copias. Solo Commander, que es el unico modo
+     * de una copia. Las runs de antes, {@code false}.
+     */
+    private boolean copies;
+
+    /**
+     * <b>Con escudos</b> ({@link AscentSeed.Recipe#wards}, Discord,
+     * 23-11-2026): empiezas con un <i>Shattering Ward</i> y, si se te ha roto,
+     * te dan otro al empezar los actos 2 y 3 ({@link #grantWard}). Ana dijo no
+     * a las vidas (dejan caminos sin salida y el modo no esta hecho para
+     * ganarlo siempre); esto es el escudo de siempre, que no salva contra un
+     * jefe, garantizado si se pide. Las runs de antes, {@code false}.
+     */
+    private boolean wards;
 
     private AscentRun() {
     }
@@ -220,6 +238,7 @@ public final class AscentRun {
         // Lo quitado es de la run: una nueva empieza sin nada (ver save()).
         NeoSettings.set(PREFIX + "cut", null);
         NeoSettings.set(PREFIX + "relicsGone", null);
+        NeoSettings.set(PREFIX + "shieldsBroken", null);
         run.save();
         return run;
     }
@@ -264,6 +283,8 @@ public final class AscentRun {
         run.code = NeoSettings.get(PREFIX + "code", null);
         run.fromCode = NeoSettings.getBool(PREFIX + "fromCode", false);
         run.melee = run.mode == Mode.COMMANDER && NeoSettings.getBool(PREFIX + "melee", false);
+        run.copies = run.mode == Mode.COMMANDER && NeoSettings.getBool(PREFIX + "copies", false);
+        run.wards = NeoSettings.getBool(PREFIX + "wards", false);
         return run;
     }
 
@@ -302,6 +323,8 @@ public final class AscentRun {
         NeoSettings.set(PREFIX + "code", code);
         NeoSettings.set(PREFIX + "fromCode", fromCode ? "true" : null);
         NeoSettings.set(PREFIX + "melee", melee ? "true" : null);
+        NeoSettings.set(PREFIX + "copies", copies ? "true" : null);
+        NeoSettings.set(PREFIX + "wards", wards ? "true" : null);
         NeoSettings.set(PREFIX + "fighting", fighting);
         NeoSettings.save();
     }
@@ -357,10 +380,27 @@ public final class AscentRun {
     public static AscentRun begin(final Mode mode, final int ascension, final int maxLife,
                                   final forge.item.PaperCard commander, final forge.item.PaperCard partner,
                                   final byte colours, final AscentPool pool, final boolean melee) {
+        return begin(mode, ascension, maxLife, commander, partner, colours, pool, melee, false);
+    }
+
+    /** Igual, con o sin copias (solo Commander, {@link #allowsCopies}). */
+    public static AscentRun begin(final Mode mode, final int ascension, final int maxLife,
+                                  final forge.item.PaperCard commander, final forge.item.PaperCard partner,
+                                  final byte colours, final AscentPool pool, final boolean melee,
+                                  final boolean copies) {
+        return begin(mode, ascension, maxLife, commander, partner, colours, pool, melee, copies, false);
+    }
+
+    /** Igual, con o sin escudos ({@link #hasWards}). */
+    public static AscentRun begin(final Mode mode, final int ascension, final int maxLife,
+                                  final forge.item.PaperCard commander, final forge.item.PaperCard partner,
+                                  final byte colours, final AscentPool pool, final boolean melee,
+                                  final boolean copies, final boolean wards) {
         // La unica entrada AL AZAR: todas las demas son de una receta dada.
         return begin(AscentSeed.fresh(mode, ascension, colours,
                 commander == null ? null : commander.getName(),
-                commander == null || partner == null ? null : partner.getName(), pool, melee), maxLife, false);
+                commander == null || partner == null ? null : partner.getName(), pool, melee)
+                .withCopies(copies).withWards(wards), maxLife, false);
     }
 
     /** Una run desde su receta, con la vida de su modo (40 en Commander, 20 en Estandar). */
@@ -405,8 +445,27 @@ public final class AscentRun {
         return begin(recipe, recipe.mode == Mode.COMMANDER ? 40 : 20, fromCode, deck);
     }
 
+    /**
+     * <b>Una run de Commander que empieza con un preconstruido</b>
+     * ({@link AscentPrecons}), elegido en la pantalla de montar: sube la
+     * Ascension como cualquier run nueva. La receta lleva el precon
+     * ({@link AscentSeed.Recipe#withPrecon}).
+     */
+    public static AscentRun beginPrecon(final AscentSeed.Recipe recipe) {
+        return begin(recipe, 40, false, null);
+    }
+
     private static AscentRun begin(final AscentSeed.Recipe recipe, final int maxLife, final boolean fromCode,
                                    final forge.deck.Deck drafted) {
+        if (recipe.hasPrecon()) {
+            final forge.deck.Deck precon = AscentPrecons.find(recipe);
+            if (precon == null) {
+                throw new IllegalStateException("el precon del codigo no esta: " + recipe.code());
+            }
+            final String name = deckNameFor(recipe.mode);
+            AscentDecks.save(AscentPrecons.starting(precon, name, recipe.ascension, recipe.pool));
+            return started(recipe, maxLife, fromCode, name);
+        }
         if (drafted != null) {
             final String name = deckNameFor(recipe.mode);
             final forge.deck.Deck named = new forge.deck.Deck(name);
@@ -444,7 +503,10 @@ public final class AscentRun {
         run.code = recipe.code();
         run.fromCode = fromCode;
         run.melee = recipe.melee;
+        run.copies = recipe.copies;
+        run.wards = recipe.wards;
         run.save();
+        run.grantWard();
         System.out.println("[ascenso] run nueva con el codigo " + run.code
                 + (fromCode ? " (de un codigo o un reto: no sube la Ascension)" : ""));
         return run;
@@ -498,8 +560,8 @@ public final class AscentRun {
     }
 
     /**
-     * Cuantas veces se ha roto el escudo en esta run (0 o 1: solo se ofrece
-     * uno). Lo leen el resumen y {@code ascentcheck}.
+     * Cuantas veces se ha roto el escudo en esta run (0 o 1 sin la casilla de
+     * escudos; con ella, hasta uno por acto). Lo leen el resumen y {@code ascentcheck}.
      */
     public int getShieldsBroken() {
         return NeoSettings.getInt(PREFIX + "shieldsBroken", 0);
@@ -550,7 +612,7 @@ public final class AscentRun {
         }
         for (final String k : new String[]{"mode", "seed", "act", "life", "maxLife",
                 "credits", "ascension", "deck", "node", "cleared", "relics", "cut", "pool",
-                "endless", "won", "code", "fromCode", "melee", "relicsGone", "fighting"}) {
+                "endless", "won", "code", "fromCode", "melee", "copies", "wards", "relicsGone", "shieldsBroken", "fighting"}) {
             NeoSettings.set(PREFIX + k, null);
         }
         NeoSettings.setBool(ACTIVE, false);
@@ -707,7 +769,40 @@ public final class AscentRun {
         // volveriamos a tener dos cambios de acto que no hacen lo mismo.
         life = maxLife;
         save();
+        // Con escudos, el de este acto si el anterior se rompio (actos 2 y 3).
+        grantWard();
         return true;
+    }
+
+    /** Hasta que acto se repone el escudo con la casilla: el modo infinito, no. */
+    static final int WARD_LAST_ACT = 3;
+
+    /**
+     * Con la casilla de escudos ({@link #hasWards}), te da un <i>Shattering
+     * Ward</i> si no llevas ya uno: al empezar la run y al empezar los actos 2
+     * y 3. No se apilan (uno sin romper sigue siendo el de este acto) y en el
+     * modo infinito no se repone. Lo llaman {@code started} y {@link #nextAct}.
+     *
+     * @return {@code true} si te lo ha dado
+     */
+    boolean grantWard() {
+        if (!wards || act > WARD_LAST_ACT) {
+            return false;
+        }
+        return addRelic(AscentRelics.byId(AscentRelics.SHIELD));
+    }
+
+    /**
+     * Si la run va <b>con escudos</b>: un <i>Shattering Ward</i> al empezar y
+     * otro al empezar los actos 2 y 3 si se rompio ({@link #grantWard}).
+     */
+    public boolean hasWards() {
+        return wards;
+    }
+
+    /** Solo para los comprobadores: poner o quitar los escudos sin pasar por una receta. */
+    void setWardsForTest(final boolean on) {
+        wards = on;
     }
 
     // ------------------------------------------------------------------
@@ -1028,6 +1123,19 @@ public final class AscentRun {
      */
     public boolean isMelee() {
         return melee;
+    }
+
+    /**
+     * Si la run deja llevar <b>mas de una copia</b> de una carta
+     * ({@link AscentRewards#maxCopies}). Solo Commander.
+     */
+    public boolean allowsCopies() {
+        return copies;
+    }
+
+    /** Solo para los comprobadores: poner o quitar las copias sin pasar por una receta. */
+    void setCopiesForTest(final boolean on) {
+        copies = mode == Mode.COMMANDER && on;
     }
 
     /** Solo para los comprobadores: poner o quitar las mesas sin pasar por una receta. */

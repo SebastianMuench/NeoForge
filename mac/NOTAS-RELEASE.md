@@ -1,10 +1,12 @@
-**NeoForge para macOS 1.0.58 (beta).** El mismo número que en itch.io, en PC, Mac, Linux y Android.
+**NeoForge para macOS 1.0.71 (beta).** El mismo número que en itch.io, en PC, Mac, Linux y Android.
 
 Novedades:
-- **Commander Draft a partidas de cuatro**: una opción del evento cambia las siete partidas uno contra uno por tres partidas a cuatro, tú contra tres rivales cada vez. El modo Arena sigue valiendo.
-- **Cubos de Commander**: casilla «Cubo de Commander» en la pestaña de cubos del draft. Cualquier cubo se draftea como Commander Draft: la IA busca comandante, eliges el tuyo de lo que draftees, mazos de 60 y reglas de Commander.
-- **Notas del parche**: el botón de apoyar el proyecto se lee mejor.
-- Al día con Forge.
+- **Cerrar el juego a mitad de un combate de Ascenso ya no cuesta la run**: como en Slay the Spire, vuelves al principio de ese combate (también en las rondas del torneo de la Quest). Rendirse sigue contando como perder.
+- **Pasar la prioridad justo después de lanzar**, como en Arena: un ajuste nuevo, apagado de fábrica. Para quedarte la prioridad, «Control total» con su atajo.
+- **«Nombra una carta» enseña primero las de la partida**, con la casilla «Show all cards» para la lista entera.
+- **Quest nueva: casilla para incluir las expansiones de Alchemy**, y **torneos de Pauper**.
+- **Ascenso: el color de cada reliquia**, con un puntito, y al ordenar disparos simultáneos se dice qué significa el 1.
+- Forge al día: arreglos del motor y de la IA.
 
 Descarga el `.dmg` de tu Mac:
 

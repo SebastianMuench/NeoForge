@@ -60,6 +60,25 @@ public final class ManaIcons {
         }).orElse(null);
     }
 
+    /**
+     * Un FILTRO DE COLOR con el simbolo de mana de Forge en vez de la letra
+     * (Discord, 26-11-2026: <i>"Can mana symbols also be displayed on this
+     * interface?"</i>; en Android, su decision 733). La letra se queda como
+     * texto del boton (lo que lo busque por texto sigue funcionando) y solo
+     * se ve el dibujo. Sin el ajuste de simbolos, o sin simbolo para esa
+     * letra ("M" de multicolor), el boton se queda como estaba. Apagado, el
+     * dibujo va medio transparente ({@code .colour-filter-icon} en neo.css).
+     */
+    public static void symbolize(final javafx.scene.control.Labeled b, final String letter) {
+        final ImageView v = view(letter, UiScale.px(16));
+        if (v == null) {
+            return;
+        }
+        v.getStyleClass().add("colour-filter-icon");
+        b.setGraphic(v);
+        b.setContentDisplay(javafx.scene.control.ContentDisplay.GRAPHIC_ONLY);
+    }
+
     /** Un icono a {@code size} px, o null. */
     public static ImageView view(final String token, final double size) {
         final Image img = icon(token);
@@ -187,7 +206,7 @@ public final class ManaIcons {
                     : l.getMaxWidth() > 0 && l.getMaxWidth() < 1e5 ? l.getMaxWidth() : -1;
             if (w > 0) {
                 w -= l.snappedLeftInset() + l.snappedRightInset();
-                if (lead != null) {
+                if (lead != null && !Boolean.TRUE.equals(lead.getProperties().get(NumberedChoice.DROPPED))) {
                     w -= lead.prefWidth(-1) + l.getGraphicTextGap();
                 }
             }
@@ -200,21 +219,25 @@ public final class ManaIcons {
         };
         final Runnable refresh = () -> {
             final String text = l.getText();
+            // La pista de tecla que NumberedChoice ha quitado (fuera de la mesa)
+            // no se devuelve: ver NumberedChoice.DROPPED.
+            final Node keep = lead != null && Boolean.TRUE.equals(lead.getProperties().get(NumberedChoice.DROPPED))
+                ? null : lead;
             if (!ManaSymbols.enabled() || !ManaSymbols.hasSymbols(text)) {
-                if (l.getGraphic() != lead) {
+                if (l.getGraphic() != keep) {
                     if (box != null) {
                         box.getChildren().clear();
                     }
-                    l.setGraphic(lead);
+                    l.setGraphic(keep);
                     l.setContentDisplay(plain);
                 }
                 return;
             }
             fill(flow, text, l.getFont(), l.getTextFill());
             flow.setTextAlignment(l.getTextAlignment());
-            if (box != null) {
+            if (box != null && keep != null) {
                 box.setSpacing(l.getGraphicTextGap());
-                box.getChildren().setAll(lead, flow);
+                box.getChildren().setAll(keep, flow);
                 l.setGraphic(box);
             } else {
                 l.setGraphic(flow);

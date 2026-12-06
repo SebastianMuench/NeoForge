@@ -192,8 +192,11 @@ public final class NeoMain {
         //    el mismo proceso sin perder el cerrojo original — ver su
         //    javadoc, "el cerrojo vive mientras viva el canal".)
 
+        //    gamescheck juega con la mesa de verdad: su hilo de interfaz tiene
+        //    que ser el de JavaFX, como en la app (con el de consola, la mesa se
+        //    pintaria desde un hilo que no es el suyo y la prueba mentiria).
         GuiBase.setInterface(new NeoGuiBase(
-                windowed ? new FxUiDispatcher() : new ConsoleUiDispatcher()));
+                windowed || "gamescheck".equals(cmd) ? new FxUiDispatcher() : new ConsoleUiDispatcher()));
         System.out.println("[1/2] IGuiBase registered -> NeoGuiBase ("
                 + (windowed ? "JavaFX thread" : "dedicated thread") + ")");
 
@@ -460,6 +463,10 @@ public final class NeoMain {
                 banner("Mana de cualquier tipo: lo robado brilla");
                 forge.neo.match.AnyTypeCheck.run();
                 break;
+            case "roguecheck":
+                banner("Rogue Commander: una run de punta a punta");
+                forge.neo.rogue.RogueCheck.run();
+                break;
             case "ascentdraftcheck":
                 banner("Ascenso: el mazo de salida drafteado de sobres");
                 forge.neo.ascent.AscentDraftCheck.run();
@@ -526,6 +533,18 @@ public final class NeoMain {
                 // vale ahi (Desert y el final del combate). Ver PhaseOnlyAbilities.
                 banner("Auto-pass: lo que solo se puede activar en una fase");
                 forge.neo.match.PhaseStopCheck.run();
+                break;
+            case "gamescheck":
+                // Partidas enteras con la mesa de verdad y un jugador: lo que
+                // la bateria no hacia y por eso dejo pasar la 1.0.61. Ver GamesCheck.
+                banner("Partidas enteras: Commander a cuatro con la mesa de verdad");
+                try {
+                    forge.neo.match.GamesCheck.run();
+                } catch (final RuntimeException e) {
+                    throw e;
+                } catch (final Exception e) {
+                    throw new IllegalStateException(e);
+                }
                 break;
             case "leakcheck":
                 // Varias partidas seguidas en la misma escena, y que las
@@ -902,6 +921,16 @@ public final class NeoMain {
                     // Que al caer en una mesa la partida se cierra (AscentTableEnd).
                     if (!forge.neo.ascent.AscentTableProbe.fall()) {
                         throw new IllegalStateException("la mesa no se cierra al caer");
+                    }
+                } else if (has(args, "--precon") || !opt(args, "--precon", "").isEmpty()) {
+                    // Que una run empezada con un preconstruido se juega, y cuanto sube el rival.
+                    if (!forge.neo.ascent.AscentTableProbe.precon(opt(args, "--precon", ""))) {
+                        throw new IllegalStateException("la run con precon no se ha jugado");
+                    }
+                } else if (has(args, "--copies")) {
+                    // Que un mazo de Commander con copias se juega (la casilla de copias).
+                    if (!forge.neo.ascent.AscentTableProbe.copies()) {
+                        throw new IllegalStateException("el mazo con copias no se ha jugado");
                     }
                 } else {
                     forge.neo.ascent.AscentTableProbe.run(Integer.parseInt(opt(args, "--games", "3")),

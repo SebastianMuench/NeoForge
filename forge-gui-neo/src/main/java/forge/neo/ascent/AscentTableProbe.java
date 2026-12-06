@@ -128,6 +128,155 @@ public final class AscentTableProbe {
         }
     }
 
+    /**
+     * <b>Que un mazo con copias se juega</b> (la casilla de copias, Discord,
+     * 17-11-2026). Commander es de una copia y el motor lo sabe, pero solo lo
+     * mira quien construye el mazo (el lobby de Forge, nuestro constructor):
+     * {@code NeoGame.play} no. Esto lo demuestra en vez de suponerlo: el primer
+     * combate de una run con la casilla, con dos copias de un hechizo del mazo
+     * (en lugar de una basica), jugado entero por la IA.
+     */
+    public static boolean copies() {
+        AscentRelics.install();
+        final AscentCheckGuard prestado = new AscentCheckGuard();
+        AscentRun run = null;
+        try {
+            run = AscentRun.begin(AscentRun.Mode.COMMANDER, 0, 40, null, null, AscentSeedDeck.NO_COLOURS,
+                    AscentPool.ALL, false, true);
+            if (!run.allowsCopies()) {
+                System.out.println("  [MAL] la run no se ha quedado con la casilla de copias");
+                return false;
+            }
+            final Deck deck = AscentDecks.load(run);
+            forge.item.PaperCard twice = null;
+            forge.item.PaperCard basic = null;
+            for (final java.util.Map.Entry<forge.item.PaperCard, Integer> e : deck.getMain()) {
+                final forge.card.CardType t = e.getKey().getRules().getType();
+                if (twice == null && !t.isLand()
+                        && forge.deck.DeckFormat.Commander.getMaxCardCopies(e.getKey()) == 1) {
+                    twice = e.getKey();
+                }
+                if (basic == null && t.isBasicLand()) {
+                    basic = e.getKey();
+                }
+            }
+            if (twice == null || basic == null) {
+                System.out.println("  [MAL] el mazo no trae un hechizo de una copia y una basica");
+                return false;
+            }
+            deck.getMain().remove(basic, 1);
+            deck.getMain().add(twice, 1);
+            AscentDecks.save(deck);
+            final String problem = forge.deck.DeckFormat.Commander.getDeckConformanceProblem(deck);
+            System.out.println("  Dos " + twice.getName() + " en el mazo. Para el formato: "
+                    + (problem == null ? "legal" : problem));
+            AscentNode node = null;
+            for (final AscentNode n : run.available()) {
+                if (n.getKind() == AscentNode.Kind.COMBAT) {
+                    node = n;
+                    break;
+                }
+            }
+            if (node == null) {
+                node = run.available().get(0);
+            }
+            final AscentBattle.Plan plan = AscentBattle.plan(run, node);
+            final Stats st = measure("con copias", plan, AscentDecks.load(run), 1);
+            final boolean ok = st.played == 1 && st.turnsSum > 0;
+            System.out.println("  [" + (ok ? "ok" : "MAL") + "]   la partida con dos copias se ha jugado: "
+                    + st);
+            return ok;
+        } finally {
+            if (run != null) {
+                run.discard();
+            }
+            prestado.restore();
+        }
+    }
+
+    /**
+     * <b>Que una run empezada con un preconstruido se juega, y cuanto se
+     * estira el rival</b> (Ana, 28-11-2026, {@link AscentPrecons}): el primer
+     * combate de una run con el precon dado (o el primero de la lista), con
+     * sus cien cartas, jugado entero por la IA. Antes imprime la vida del
+     * rival de ese nodo con el precon y con el mazo de salida de siempre: los
+     * rivales se ajustan a la fuerza de tu mazo ({@link AscentBattle#playerEdge}).
+     */
+    public static boolean precon(final String name) {
+        AscentRelics.install();
+        final AscentCheckGuard prestado = new AscentCheckGuard();
+        AscentRun run = null;
+        AscentRun plain = null;
+        try {
+            final List<Deck> all = AscentPrecons.all();
+            Deck chosen = name == null || name.isEmpty() ? null : AscentPrecons.byName(name);
+            if (chosen == null && !all.isEmpty()) {
+                chosen = all.get(0);
+            }
+            if (chosen == null) {
+                System.out.println("  [MAL] no hay preconstruidos");
+                return false;
+            }
+            final AscentSeed.Recipe recipe = AscentSeed.fresh(AscentRun.Mode.COMMANDER, 0,
+                    AscentSeedDeck.NO_COLOURS, null, null, AscentPool.ALL, false).withPrecon(chosen.getName());
+            run = AscentRun.beginPrecon(recipe);
+            final Deck deck = AscentDecks.load(run);
+            AscentNode node = null;
+            for (final AscentNode n : run.available()) {
+                if (n.getKind() == AscentNode.Kind.COMBAT) {
+                    node = n;
+                    break;
+                }
+            }
+            if (node == null) {
+                node = run.available().get(0);
+            }
+            final AscentBattle.Plan plan = AscentBattle.plan(run, node);
+            final double edge = AscentBattle.playerEdge(run);
+            final int life = plan.rivals.get(0).life;
+            run.discard();
+            run = null;
+            // La misma semilla con el mazo de salida de siempre (sin precon), para comparar.
+            plain = AscentRun.begin(new AscentSeed.Recipe(AscentRun.Mode.COMMANDER, 0, AscentSeedDeck.NO_COLOURS,
+                    null, AscentPool.ALL, recipe.seed, recipe.version));
+            AscentNode plainNode = plain.available().get(0);
+            for (final AscentNode n : plain.available()) {
+                if (n.getKind() == node.getKind()) {
+                    plainNode = n;
+                    break;
+                }
+            }
+            final AscentBattle.Plan plainPlan = AscentBattle.plan(plain, plainNode);
+            System.out.println("  " + chosen.getName() + ": " + deck.getMain().countAll() + " cartas + "
+                    + deck.getCommanders().size() + " comandante(s). Ventaja " + String.format("%.2f", edge)
+                    + " -> rival del primer combate con " + life + " vidas; con el mazo de siempre, "
+                    + String.format("%.2f", AscentBattle.playerEdge(plain)) + " -> "
+                    + plainPlan.rivals.get(0).life + " vidas");
+            plain.discard();
+            plain = null;
+            run = AscentRun.beginPrecon(recipe);
+            AscentNode again = run.available().get(0);
+            for (final AscentNode n : run.available()) {
+                if (n.getKind() == node.getKind()) {
+                    again = n;
+                    break;
+                }
+            }
+            final Stats st = measure("con precon", AscentBattle.plan(run, again), AscentDecks.load(run), 1);
+            final boolean ok = st.played == 1 && st.turnsSum > 0;
+            System.out.println("  [" + (ok ? "ok" : "MAL") + "]   la partida con el precon se ha jugado: " + st);
+            return ok;
+        } finally {
+            if (run != null) {
+                run.discard();
+            }
+            if (plain != null) {
+                plain.discard();
+            }
+            prestado.restore();
+        }
+    }
+
     public static void run(final int games, final boolean finalTable) {
         AscentRelics.install();
         final AscentCheckGuard prestado = new AscentCheckGuard();

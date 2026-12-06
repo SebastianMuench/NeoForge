@@ -111,28 +111,69 @@ public final class AscentSeed {
          * sobres. Ver {@link AscentDraft}.
          */
         public final boolean draft;
+        /**
+         * <b>Con copias</b> (solo Commander, {@link AscentRun#allowsCopies}).
+         * Cambia lo que ofrece el premio, asi que va en el codigo como
+         * {@code 2C}: sin la marca, la misma semilla seria otra run. Un codigo
+         * sin ella es de una copia, como todos los de antes.
+         */
+        public final boolean copies;
+        /**
+         * <b>Con escudos</b> (Discord, 23-11-2026: <i>"have you considered
+         * putting a lives system into place?"</i>): empiezas con un
+         * <i>Shattering Ward</i> ({@link AscentRelics#SHIELD}) y, si se te ha
+         * roto, te dan otro al empezar los actos 2 y 3. Va en el codigo como
+         * {@code WD}: la misma semilla con o sin escudos no es la misma run.
+         * Los retos no la llevan. Los dos modos.
+         */
+        public final boolean wards;
+        /**
+         * <b>Empezar con un preconstruido de Commander</b> (Ana, 28-11-2026):
+         * el nombre del mazo ({@link AscentPrecons}), o {@code null}. Va en el
+         * codigo como {@code P.<huella>}: sin la marca, el mismo codigo daria un
+         * mazo generado y no seria la misma run. Con precon la receta no lleva
+         * comandante: es el del mazo.
+         */
+        public final String precon;
+        /** La huella del precon leida de un codigo, como {@link #commanderHash}. */
+        final String preconHash;
 
         public Recipe(final AscentRun.Mode mode, final int ascension, final byte colours,
                       final String commander, final AscentPool pool, final long seed,
                       final String version) {
-            this(mode, ascension, colours, commander, null, null, null, pool, seed, version, false, false);
+            this(mode, ascension, colours, commander, null, null, null, pool, seed, version, false, false, false, false);
         }
 
         public Recipe(final AscentRun.Mode mode, final int ascension, final byte colours,
                       final String commander, final String partner, final AscentPool pool,
                       final long seed, final String version) {
-            this(mode, ascension, colours, commander, null, partner, null, pool, seed, version, false, false);
+            this(mode, ascension, colours, commander, null, partner, null, pool, seed, version, false, false,
+                    false, false);
         }
 
         Recipe(final AscentRun.Mode mode, final int ascension, final byte colours,
                final String commander, final String commanderHash, final String partner,
                final String partnerHash, final AscentPool pool, final long seed, final String version,
-               final boolean melee, final boolean draft) {
+               final boolean melee, final boolean draft, final boolean copies,
+               final boolean wards) {
+            this(mode, ascension, colours, commander, commanderHash, partner, partnerHash, pool, seed, version,
+                    melee, draft, copies, wards, null, null);
+        }
+
+        Recipe(final AscentRun.Mode mode, final int ascension, final byte colours,
+               final String commander, final String commanderHash, final String partner,
+               final String partnerHash, final AscentPool pool, final long seed, final String version,
+               final boolean melee, final boolean draft, final boolean copies,
+               final boolean wards, final String precon, final String preconHash) {
             this.mode = mode == null ? AscentRun.Mode.STANDARD : mode;
             this.ascension = Math.max(0, ascension);
             this.colours = this.mode == AscentRun.Mode.STANDARD ? colours : AscentSeedDeck.NO_COLOURS;
-            this.commander = this.mode == AscentRun.Mode.COMMANDER ? commander : null;
-            this.commanderHash = this.mode == AscentRun.Mode.COMMANDER ? commanderHash : null;
+            // El precon es de Commander, y trae su comandante: no se pide otro.
+            final boolean pc = this.mode == AscentRun.Mode.COMMANDER && (precon != null || preconHash != null);
+            this.precon = pc ? precon : null;
+            this.preconHash = pc ? preconHash : null;
+            this.commander = this.mode == AscentRun.Mode.COMMANDER && !pc ? commander : null;
+            this.commanderHash = this.mode == AscentRun.Mode.COMMANDER && !pc ? commanderHash : null;
             // Sin comandante no hay companero: lo decide la semilla, solo.
             final boolean cmd = this.commander != null || this.commanderHash != null;
             this.partner = cmd ? partner : null;
@@ -144,18 +185,44 @@ public final class AscentSeed {
             this.melee = this.mode == AscentRun.Mode.COMMANDER && melee;
             // El draft es de Estandar, y los colores salen de lo que se coja.
             this.draft = this.mode == AscentRun.Mode.STANDARD && draft;
+            // Las copias son de Commander: Estandar ya deja cuatro.
+            this.copies = this.mode == AscentRun.Mode.COMMANDER && copies;
+            this.wards = wards;
         }
 
         /** La misma receta, con o sin mesas de cuatro. */
         public Recipe withMelee(final boolean on) {
             return new Recipe(mode, ascension, colours, commander, commanderHash, partner, partnerHash,
-                    pool, seed, version, on, draft);
+                    pool, seed, version, on, draft, copies, wards, precon, preconHash);
+        }
+
+        /** La misma receta, con o sin escudos ({@link #wards}). */
+        public Recipe withWards(final boolean on) {
+            return new Recipe(mode, ascension, colours, commander, commanderHash, partner, partnerHash,
+                    pool, seed, version, melee, draft, copies, on, precon, preconHash);
+        }
+
+        /** La misma receta, con o sin copias (solo Commander). */
+        public Recipe withCopies(final boolean on) {
+            return new Recipe(mode, ascension, colours, commander, commanderHash, partner, partnerHash,
+                    pool, seed, version, melee, draft, on, wards, precon, preconHash);
         }
 
         /** La misma receta, con el mazo de salida drafteado o generado (solo Estandar). */
         public Recipe withDraft(final boolean on) {
             return new Recipe(mode, ascension, on ? AscentSeedDeck.NO_COLOURS : colours, commander, commanderHash,
-                    partner, partnerHash, pool, seed, version, melee, on);
+                    partner, partnerHash, pool, seed, version, melee, on, copies, wards, precon, preconHash);
+        }
+
+        /** La misma receta, empezando con ese preconstruido de Commander ({@link AscentPrecons}). */
+        public Recipe withPrecon(final String name) {
+            return new Recipe(mode, ascension, colours, null, null, null, null, pool, seed, version,
+                    melee, draft, copies, wards, name, null);
+        }
+
+        /** Empieza con un preconstruido ({@link #precon}). */
+        public boolean hasPrecon() {
+            return precon != null || preconHash != null;
         }
 
         /** El comandante va en el codigo (el jugador lo eligio, no lo sorteo la semilla). */
@@ -187,7 +254,7 @@ public final class AscentSeed {
         /** Igual, con companero de mando. */
         public Recipe withDeck(final byte ownColours, final String ownCommander, final String ownPartner) {
             return new Recipe(mode, ascension, draft ? AscentSeedDeck.NO_COLOURS : ownColours, ownCommander, null,
-                    ownPartner, null, pool, seed, version, melee, draft);
+                    ownPartner, null, pool, seed, version, melee, draft, copies, wards);
         }
 
         /** Hecho con la misma version que esta jugando. */
@@ -399,12 +466,24 @@ public final class AscentSeed {
             // Igual: dos letras, y ninguna de WUBRG en las dos.
             parts.add("DR");
         }
+        if (r.copies) {
+            // Igual: dos letras, sin WUBRG ni forma de Ascension.
+            parts.add("2C");
+        }
+        if (r.wards) {
+            // Igual: dos letras que no son un color (la D no es de WUBRG).
+            parts.add("WD");
+        }
         if (r.mode == AscentRun.Mode.STANDARD && r.colours != AscentSeedDeck.NO_COLOURS) {
             parts.add(colourLetters(r.colours));
         }
         if (r.mode == AscentRun.Mode.COMMANDER && r.hasCommander()) {
             parts.add("@" + (r.commander != null ? commanderHash(r.commander) : r.commanderHash)
                     + (r.hasPartner() ? "+" + (r.partner != null ? commanderHash(r.partner) : r.partnerHash) : ""));
+        }
+        if (r.hasPrecon()) {
+            // Con prefijo, como el pozo: parse() no lo confunde con media semilla.
+            parts.add("P." + (r.precon != null ? commanderHash(r.precon) : r.preconHash));
         }
         switch (r.pool.kind) {
             case RANGE:
@@ -462,6 +541,9 @@ public final class AscentSeed {
         Long seed = null;
         boolean melee = false;
         boolean draft = false;
+        boolean copies = false;
+        boolean wards = false;
+        String preconHash = null;
         final StringBuilder halves = new StringBuilder();
         for (final String token : text.split("-")) {
             if (token.isEmpty()) {
@@ -476,6 +558,10 @@ public final class AscentSeed {
                 melee = true;
             } else if ("DR".equals(up)) {
                 draft = true;
+            } else if ("2C".equals(up)) {
+                copies = true;
+            } else if ("WD".equals(up)) {
+                wards = true;
             } else if (up.matches("A\\d{1,2}")) {
                 ascension = Integer.parseInt(up.substring(1));
             } else if (up.startsWith("@") && up.length() > 1) {
@@ -491,6 +577,8 @@ public final class AscentSeed {
                 pool = AscentPool.range(p[0], p[1]);
             } else if (up.startsWith("X.")) {
                 pool = AscentPool.sets(java.util.Arrays.asList(token.substring(2).split("\\.")));
+            } else if (up.startsWith("P.") && up.length() > 2) {
+                preconHash = up.substring(2);
             } else if (up.startsWith("V") && up.contains(".")) {
                 version = token.substring(1);
             } else if (up.matches("[WUBRG]{1,2}")) {
@@ -522,7 +610,7 @@ public final class AscentSeed {
             return new Parsed(null, "ascent.seed.err.bad");
         }
         return new Parsed(new Recipe(mode, ascension, colours, null, hash, null, partnerHash, pool, seed, version,
-                melee, draft), null);
+                melee, draft, copies, wards, null, preconHash), null);
     }
 
     /** Ocho letras de base 32. */

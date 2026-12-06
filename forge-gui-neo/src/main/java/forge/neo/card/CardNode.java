@@ -275,6 +275,15 @@ public class CardNode extends StackPane {
      */
     private final Label hintTag = new Label();
     /**
+     * <b>El coste de mana en grande</b> en una carta de la mano (GitHub #3,
+     * 28-11-2026: el overlay del Forge de siempre, <i>"enlarged mana cost
+     * symbols near the bottom of miniature cards in hand"</i>). Abajo a la
+     * izquierda: es lo que se sigue viendo cuando el abanico se solapa.
+     * Ver {@link #setBigCost} y {@code NeoSettings.handCost()}.
+     */
+    private final HBox bigCost = new HBox(1);
+    private String bigCostShown;
+    /**
      * Provocada (Discord, 29-10-2026). Solo el icono, abajo a la izquierda: la
      * esquina que en la mesa esta libre (el rating solo sale en el draft), y
      * pequeno, para no tapar ni la P/T ni el nombre. QUIEN la provoco va al
@@ -396,6 +405,22 @@ public class CardNode extends StackPane {
         // lado. Solo esas: el recorte de arte (UI_CARD_ART_FORMAT) tambien es
         // ancho y no hay que girarlo. CardZoom gira la carta entera para leerla.
         art.imageProperty().addListener((o, was, now) -> updateSideways());
+        // LA COPIA NITIDA, TAMBIEN SI LA IMAGEN YA ESTABA EN CACHE (Discord,
+        // 20-11-2026, tienda de la Quest: "a nicer smoothing effect the first
+        // time the screen loads, but it breaks when the shop is loaded again or
+        // a different page is chosen"). sharpenArt necesita saber a cuantos
+        // pixeles se ve la carta, y eso solo se sabe en pantalla: con la imagen
+        // en cache se pintaba ANTES de entrar en la escena, se quedaba con la
+        // grande reducida por JavaFX (los dientes de sierra) y nadie volvia a
+        // pedir la nitida. La primera vez salia bien porque la imagen llegaba
+        // despues. Al entrar en escena, tras la maquetacion, se vuelve a pedir.
+        sceneProperty().addListener((o, was, now) -> {
+            // -Dneo.card.oldSharp=true lo apaga: solo para comprobar que la
+            // prueba de la tienda (-Dneo.shop.flipAt) ve el fallo de antes.
+            if (now != null && fullArt != null && !OLD_SHARP) {
+                javafx.application.Platform.runLater(this::sharpenArt);
+            }
+        });
 
         border.setFill(Color.TRANSPARENT);
         border.getStyleClass().add("card-border");
@@ -529,7 +554,12 @@ public class CardNode extends StackPane {
 
         getChildren().addAll(fallback, relicFace, art, foilTint, foilShine, border,
                 counters, markers, keywords, ptRow, rankBadge, taxBadge, originTag, goadTag, hintTag,
-                actionTint);
+                bigCost, actionTint);
+        bigCost.getStyleClass().add("card-big-cost");
+        bigCost.setMouseTransparent(true);
+        bigCost.setVisible(false);
+        bigCost.setMaxSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
+        StackPane.setAlignment(bigCost, Pos.BOTTOM_LEFT);
         setClip(clip);
 
         setCardWidth(width);
@@ -688,6 +718,18 @@ public class CardNode extends StackPane {
         return sideways.getReadOnlyProperty();
     }
 
+    /**
+     * <b>Una carta flip girada</b> (las de Kamigawa: Bushi Tenderfoot, Erayo...,
+     * Discord, 17-11-2026: <i>"can you fix the og kamigawa flip cards? so they
+     * turn 180 degrees?"</i>). Las dos mitades van en la MISMA imagen, una del
+     * reves, y el motor no da otra: "the rotated image is handled by graphics
+     * renderer" ({@code CardFactory}). Asi que, ensenyando la cara girada
+     * ({@code CardStateName.Flipped}), el arte se gira 180 grados, como hace la
+     * GUI de Forge. Quien lo decide es {@link Sideways#upsideDown}, que comparte
+     * Android.
+     */
+    private boolean upsideDown;
+
     private final javafx.beans.property.ReadOnlyDoubleWrapper readRotation =
             new javafx.beans.property.ReadOnlyDoubleWrapper(0);
 
@@ -710,8 +752,10 @@ public class CardNode extends StackPane {
         final boolean wide = img != null && img.getWidth() > img.getHeight() * 1.15;
         final boolean on = landscapeCard && wide;
         readRotation.set(!landscapeCard || img == null ? 0 : wide ? -90 : 90);
-        if (on != sideways.get()) {
+        final boolean flipped = Sideways.upsideDown(card, st);
+        if (on != sideways.get() || flipped != upsideDown) {
             sideways.set(on);
+            upsideDown = flipped;
             fitArt();
         }
     }
@@ -723,11 +767,11 @@ public class CardNode extends StackPane {
         if (sideways.get()) {
             art.setFitWidth(h);
             art.setFitHeight(w);
-            art.setRotate(90);
+            art.setRotate(upsideDown ? 270 : 90);
         } else {
             art.setFitWidth(w);
             art.setFitHeight(h);
-            art.setRotate(0);
+            art.setRotate(upsideDown ? 180 : 0);
         }
     }
 
@@ -804,6 +848,13 @@ public class CardNode extends StackPane {
         hintTag.setStyle("-fx-font-size:" + (fs * 0.9) + "px;");
         hintTag.setMaxWidth(w * 0.86);
         StackPane.setMargin(hintTag, new javafx.geometry.Insets(0, 0, w * 0.2, 0));
+        StackPane.setMargin(bigCost, new javafx.geometry.Insets(0, 0, w * 0.05, w * 0.04));
+        for (final javafx.scene.Node n : bigCost.getChildren()) {
+            if (n instanceof javafx.scene.image.ImageView iv) {
+                iv.setFitWidth(w * BIG_COST_SIZE);
+                iv.setFitHeight(w * BIG_COST_SIZE);
+            }
+        }
         StackPane.setMargin(goadTag, new javafx.geometry.Insets(0, 0, w * 0.035, w * 0.035));
         counterFontPx = fs * 0.95;
         for (final javafx.scene.Node n : counters.getChildren()) {
@@ -1340,6 +1391,25 @@ public class CardNode extends StackPane {
         this.actionable = strength >= 1;
         pseudoClassStateChanged(ACTIONABLE, actionable);
         pseudoClassStateChanged(AUTO_TAP, strength >= 2);
+    }
+
+    /**
+     * Una tierra que, jugada AHORA, entraria girada ({@code EntersTapped};
+     * Discord, 20-11-2026): el resaltado de "se puede jugar" en DISCONTINUO,
+     * para distinguirla por la forma y no por un color mas.
+     */
+    public void setEntersTapped(final boolean on) {
+        pseudoClassStateChanged(ENTERS_TAPPED, on);
+    }
+
+    private static final boolean OLD_SHARP = Boolean.getBoolean("neo.card.oldSharp");
+
+    private static final javafx.css.PseudoClass ENTERS_TAPPED =
+            javafx.css.PseudoClass.getPseudoClass("enters-tapped");
+
+    /** Si pinta la copia nitida y no la original reducida (o no hay arte). Para las pruebas. */
+    public boolean isArtSharp() {
+        return fullArt == null || art.getImage() != fullArt;
     }
 
     /** Si lleva el resaltado de "esto lo puedes usar". Para las pruebas. */
@@ -2186,6 +2256,36 @@ public class CardNode extends StackPane {
             hintTag.setText(text);
         }
         hintTag.setVisible(on);
+    }
+
+    /** Lo que mide cada simbolo del coste grande, en anchos de carta. */
+    private static final double BIG_COST_SIZE = 0.2;
+
+    /**
+     * El coste en grande ({@code "{2}{U}{U}"}), o null para quitarlo. Solo se
+     * rehace si cambia: la mano se repinta en cada aviso del motor.
+     */
+    public void setBigCost(final String cost) {
+        final String want = cost == null || cost.isEmpty() ? null : cost;
+        if (java.util.Objects.equals(want, bigCostShown)) {
+            return;
+        }
+        bigCostShown = want;
+        bigCost.getChildren().clear();
+        if (want != null) {
+            final double size = getCardWidth() * BIG_COST_SIZE;
+            for (final ManaSymbols.Piece p : ManaSymbols.split(want)) {
+                final javafx.scene.image.Image icon = p.symbol == null ? null : forge.neo.ui.ManaIcons.icon(p.symbol);
+                if (icon != null) {
+                    final javafx.scene.image.ImageView iv = new javafx.scene.image.ImageView(icon);
+                    iv.setFitWidth(size);
+                    iv.setFitHeight(size);
+                    iv.setSmooth(true);
+                    bigCost.getChildren().add(iv);
+                }
+            }
+        }
+        bigCost.setVisible(!bigCost.getChildren().isEmpty());
     }
 
     public void setOrigin(final String zone) {

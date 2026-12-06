@@ -178,6 +178,25 @@ public class TableBinder {
     }
 
     /** Marca que hay que repintar. Se puede llamar desde cualquier hilo. */
+    /**
+     * Pone a la vista la mesa de ese rival, como clicar su pestanya pero SIN
+     * cambiar a quien atacas (GitHub #4, 28-11-2026): lo usa una eleccion
+     * cuyas cartas estan todas en la mesa de un rival que no se esta viendo.
+     * Con todas las mesas a la vista no cambia nada.
+     */
+    public void focusOpponent(final PlayerView p) {
+        if (p == null || p.equals(viewedOpponent)) {
+            return;
+        }
+        viewedOpponent = p;
+        requestRefresh();
+    }
+
+    /** El rival que se esta mirando en la vista de pestanyas (o null). */
+    public PlayerView viewedOpponent() {
+        return viewedOpponent;
+    }
+
     public void requestRefresh() {
         if (pending.compareAndSet(false, true)) {
             try {
@@ -385,7 +404,10 @@ public class TableBinder {
                     RevealedHand.visible(p, forTabs::mayView),
                     RevealedHand.castable(p, forTabs::isPlayableOutside)});
         }
-        // Y el del motor (lo ya elegido al convocar o improvisar), por lo mismo.
+        // Y lo elegible (GitHub #4: al cambiar de pestanya de rival a mitad de
+        // una eleccion, sus cartas salian sin borde), y el del motor (lo ya
+        // elegido al convocar o improvisar), por lo mismo.
+        table.reapplySelectable();
         table.reapplyHighlighted();
     }
 
@@ -1095,8 +1117,15 @@ public class TableBinder {
      * desde un cementerio o un exilio. Lo mismo que enciende sus pilas
      * ({@link #hasPlayable}), carta a carta: la lista del motor (de quien sea
      * la carta: un exilio del rival que te deja jugarla) y lo que esa lista se
-     * deja en tus zonas (lo planeado, el caos). Ni el mando (ya se ve) ni la
-     * biblioteca (su primera carta ya sale en el mazo).
+     * deja en tus zonas (lo planeado, el caos). Ni el mando, que ya se ve.
+     *
+     * <p>Y LA PRIMERA DE UNA BIBLIOTECA, la tuya o la de un rival, si el motor
+     * te la deja lanzar (Future Sight, Bolas's Citadel, Xanathar; Discord,
+     * 18-11-2026: <i>"it shows there cards that are revealed from the
+     * opponent's library but not the cards that are revealed to (and most
+     * important, playable by) me"</i>). La tuya ya salia encima del mazo,
+     * pero lo que se puede lanzar se busca en la mano. Solo la que esta en la
+     * lista del motor: la biblioteca sigue oculta.
      */
     private java.util.List<CardView> castableOutsideForHand(final PlayerView me) {
         final NeoMatchUI ui = matchUi;
@@ -1105,7 +1134,8 @@ public class TableBinder {
         }
         final java.util.Map<Integer, CardView> out = new java.util.LinkedHashMap<>();
         for (final CardView cv : playableOutside()) {
-            if (cv != null && (cv.getZone() == ZoneType.Graveyard || cv.getZone() == ZoneType.Exile)
+            if (cv != null && (cv.getZone() == ZoneType.Graveyard || cv.getZone() == ZoneType.Exile
+                    || cv.getZone() == ZoneType.Library)
                     && ui.isPlayableOutside(cv)) {
                 out.putIfAbsent(cv.getId(), cv);
             }

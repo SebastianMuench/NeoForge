@@ -67,6 +67,7 @@ public class NeoApp extends Application implements SettingsPanel.Host {
     private final NeoAppDraft draft = new NeoAppDraft(this);
     private final NeoAppQuest questApp = new NeoAppQuest(this);
     private final NeoAppAscent ascent = new NeoAppAscent(this);
+    private final NeoAppRogue rogue = new NeoAppRogue(this);
 
     /**
      * Si la partida en curso es un nodo de una run de Ascenso.
@@ -416,6 +417,7 @@ public class NeoApp extends Application implements SettingsPanel.Host {
         scene.setRoot(loading);
         applyScale();
         stage.show();
+        debug.zoomFirstCounterLater();
         watchScreen(stage);
         // -Dneo.fullscreen=true: pantalla completa SIN escribir el ajuste. Para
         // grabar (el trailer) sin barra de titulo ni de tareas en la imagen.
@@ -1036,6 +1038,7 @@ public class NeoApp extends Application implements SettingsPanel.Host {
                     if (Boolean.getBoolean("neo.zoom.keyword")) {
                         javafx.application.Platform.runLater(debug::clickFirstKeyword);
                     }
+
                 }
                 if (args.contains("--mock-prompt") && !table.selfFieldNodes().isEmpty()) {
                     table.getOverlay().show(new forge.neo.ui.CardPromptDialog(
@@ -1305,6 +1308,11 @@ public class NeoApp extends Application implements SettingsPanel.Host {
             // El descanso, a media vida: con la vida llena el boton de curarse
             // sale deshabilitado y no se ve lo que hay que ver.
             ascent.showMock("rest");
+        } else if (args.contains("--rogue")) {
+            // Rogue Commander, igual que su casilla del menu. Con
+            // -Dneo.rogue.autoStart=true y sin run, empieza una (solo capturas,
+            // y siempre con -Dneo.dataDir: empezar una run borra las guardadas).
+            rogue.showRogue();
         } else if (args.contains("--ascent-setup")) {
             // La pantalla de MONTAR la run, siempre, aunque haya una a medias.
             // --ascent no vale para capturarla: con una run guardada entra a
@@ -2732,6 +2740,28 @@ public class NeoApp extends Application implements SettingsPanel.Host {
             t.play();
         }
 
+        // Abre el abanico de lo enganchado (modo apilado) en la primera carta
+        // que lleve algo encima, como al pasarle el raton. Se queda abierto
+        // para la foto: solo se cierra al salir el raton.
+        if (args.contains("--attach-fan-test")) {
+            final PauseTransition t = new PauseTransition(Duration.millis(
+                    Long.getLong("neo.attach.testAt", 1500L)));
+            t.setOnFinished(e -> {
+                final java.util.Set<javafx.scene.Node> badges =
+                        scene.getRoot().lookupAll(".attach-count");
+                if (badges.isEmpty() || table == null
+                        || !(badges.iterator().next().getParent() instanceof forge.neo.ui.CardStackNode stack)) {
+                    System.out.println("[abanico] no hay nada enganchado apilado en pantalla");
+                    return;
+                }
+                table.attachFan().open(stack);
+                System.out.println("[abanico] abierto con " + table.attachFan().cards().size()
+                        + " carta(s): " + table.attachFan().cards().stream()
+                        .map(c -> String.valueOf(c.getCard())).toList());
+            });
+            t.play();
+        }
+
         // El boton "Equipar" de la carta ampliada, por el camino entero y en
         // partida de verdad: se espera a que un equipo tuyo lo ofrezca (con
         // --rig=Skullclamp;...), se amplia, se PULSA el boton y se mira que
@@ -3126,9 +3156,13 @@ public class NeoApp extends Application implements SettingsPanel.Host {
         // pinte en UNA fila, que salga "Resolverlo todo (6)", y que con UN clic
         // se resuelvan todos (+6 vidas) sin volver a tocar OK.
         // -Dneo.resolveall.stop=group se para con los seis en el stack.
+        // -Dneo.resolveall.card=Coiling Oracle: en vez de osos, criaturas que
+        // REVELAN al entrar (Discord, 26-11-2026): cada revelacion pedia su
+        // "Entendido" en mitad del "Resolverlo todo". Ver match.AutoReveal.
         if (args.contains("--resolveall-test")) {
             final String stopAt = System.getProperty("neo.resolveall.stop", "");
             final int copies = Integer.getInteger("neo.resolveall.copies", 6);
+            final String creature = System.getProperty("neo.resolveall.card", "Grizzly Bears");
             final boolean cancelIt = Boolean.getBoolean("neo.resolveall.cancel");
             final int[] step = {0};
             final int[] lifeBefore = {0};
@@ -3199,15 +3233,25 @@ public class NeoApp extends Application implements SettingsPanel.Host {
                                 forge.model.FModel.getMagicDb().getCommonCards().getCard("Soul Warden"), owner);
                         g.getAction().moveToPlay(g.getAction().moveToHand(warden, null), owner, null, null);
                         g.getTriggerHandler().runWaitingTriggers();
+                        if (!"Grizzly Bears".equals(creature)) {
+                            // Lo que revelen: osos encima de la biblioteca, que
+                            // van a la mano sin preguntar nada (una tierra al
+                            // azar podia traer su "Scry 1").
+                            for (int i = 0; i < copies; i++) {
+                                g.getAction().moveToLibrary(forge.game.card.Card.fromPaperCard(
+                                        forge.model.FModel.getMagicDb().getCommonCards()
+                                                .getCard("Grizzly Bears"), owner), 0, null);
+                            }
+                        }
                         for (int i = 0; i < copies; i++) {
                             final forge.game.card.Card bear = forge.game.card.Card.fromPaperCard(
-                                    forge.model.FModel.getMagicDb().getCommonCards().getCard("Grizzly Bears"), owner);
+                                    forge.model.FModel.getMagicDb().getCommonCards().getCard(creature), owner);
                             g.getAction().moveToPlay(g.getAction().moveToHand(bear, null), owner, null, null);
                         }
                         g.getTriggerHandler().runWaitingTriggers();
                         g.getStack().addAllTriggeredAbilitiesToStack();
                     });
-                    System.out.println("[resolver] Soul Warden y " + copies + " osos entran en tu campo");
+                    System.out.println("[resolver] Soul Warden y " + copies + " x " + creature + " entran en tu campo");
                     return;
                 }
                 if (step[0] == 1) {
@@ -3251,7 +3295,14 @@ public class NeoApp extends Application implements SettingsPanel.Host {
                         return;
                     }
                     lifeBefore[0] = me.getLife();
-                    expected[0] = g.getStack().size();
+                    // Las vidas que se esperan: una por disparo de Soul Warden
+                    // (con Coiling Oracle tambien estan los suyos).
+                    expected[0] = 0;
+                    for (final forge.game.spellability.SpellAbilityStackInstance si : g.getStack()) {
+                        if ("Soul Warden".equals(si.getSourceCard().getName())) {
+                            expected[0]++;
+                        }
+                    }
                     step[0] = 2;
                     table.getActionBar().clickResolveAll();
                     return;
@@ -3292,7 +3343,18 @@ public class NeoApp extends Application implements SettingsPanel.Host {
                         final int gained = me.getLife() - lifeBefore[0];
                         final int copiesLeft = expected[0];
                         final boolean flag = forge.neo.match.NeoMatchUI.resolvingStack(human);
-                        System.out.println("[resolver] " + (gained == copiesLeft ? "RESUELTO" : "FALLO")
+                        // Con Coiling Oracle: cada uno revelo un oso y se lo llevo
+                        // a la mano, sin un solo "Entendido" (el FALLO de arriba).
+                        int revealed = 0;
+                        for (final forge.game.card.Card c : me.getCardsIn(forge.game.zone.ZoneType.Hand)) {
+                            if ("Grizzly Bears".equals(c.getName())) {
+                                revealed++;
+                            }
+                        }
+                        final boolean revealsOk = "Grizzly Bears".equals(creature) || revealed == copies;
+                        System.out.println("[resolver] " + (gained == copiesLeft && revealsOk ? "RESUELTO" : "FALLO")
+                                + ("Grizzly Bears".equals(creature) ? ""
+                                        : " | reveladas a la mano " + revealed + " de " + copies)
                                 + " | vidas ganadas " + gained + " de " + copiesLeft
                                 + " | marca puesta al acabar: " + flag
                                 + " | boton ahora: " + table.getActionBar().resolveAllText());
@@ -4235,6 +4297,11 @@ public class NeoApp extends Application implements SettingsPanel.Host {
             }
 
             @Override
+            public void rogue() {
+                NeoApp.this.rogue.showRogue();
+            }
+
+            @Override
             public void adventure() {
                 forge.neo.adventure.AdventureLauncher.open(stage, NeoApp.this::showMainMenu);
             }
@@ -4909,6 +4976,21 @@ public class NeoApp extends Application implements SettingsPanel.Host {
         applyScale();
     }
 
+    /**
+     * Personalizar en UNA pestanya, volviendo a donde se estaba: los vecinos
+     * del draft (DraftSetupScreen) abren aqui los rivales.
+     */
+    void showLookTab(final int tab, final Runnable back) {
+        lookScreen = new forge.neo.ui.LookScreen(back, () -> {
+            if (table != null) {
+                table.applyPlaymat();
+            }
+        });
+        lookScreen.selectTab(tab);
+        scene.setRoot(lookScreen);
+        applyScale();
+    }
+
     DraftScreen draftScreen;
 
     /** Un nombre libre para un mazo nuevo: "Mazo nuevo", "Mazo nuevo 2"... */
@@ -5036,6 +5118,12 @@ public class NeoApp extends Application implements SettingsPanel.Host {
      * planos encima.
      */
     private NeoGame.Seating seatingFor(final NeoFormat format, final int opponents) {
+        // Duel Commander (GitHub #5): las 20 vidas van encima de todo lo demas.
+        return forge.neo.match.DuelCommander.wrap(format, seatingWithoutDuel(format, opponents),
+                NeoSettings.duelCommander(), opponents);
+    }
+
+    private NeoGame.Seating seatingWithoutDuel(final NeoFormat format, final int opponents) {
         if (forge.neo.match.TwoHeadedGiant.applies(NeoSettings.twoHeadedGiant(),
                 format.getGameType(), opponents)) {
             return forge.neo.match.TwoHeadedGiant.wrap(format, null, true, opponents);

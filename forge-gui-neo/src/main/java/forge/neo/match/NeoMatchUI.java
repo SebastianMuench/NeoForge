@@ -169,7 +169,15 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
          * los dos botones son Pausa y Velocidad ({@code ReplayPlayer}), salir es
          * cerrarla, y el final tiene un solo boton, "cerrar la repeticion".
          */
-        REPLAY
+        REPLAY,
+        /**
+         * Duelo de Rogue Commander (el modo de Forge, #12841). Un solo boton,
+         * "continuar": lo que pasa despues (premios, revivir, fin de la run) lo
+         * decide la logica de Forge DESPUES de cerrar la partida, asi que aqui
+         * no se puede saber si "terminar la run" seria verdad. Sin cambiar la
+         * regla de mulligan (eso es de ASCENT).
+         */
+        ROGUE
     }
 
     private volatile Ending ending = Ending.NORMAL;
@@ -981,6 +989,20 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
     private boolean isDeclaringAttackers() {
         final GameView gv = getGameView();
         if (gv == null || gv.getPhase() != PhaseType.COMBAT_DECLARE_ATTACKERS) {
+            return false;
+        }
+        // DECLARAR ES EL InputAttack, NO LA FASE (GitHub #7, 28-11-2026). Con
+        // los atacantes ya declarados, la prioridad de ese mismo paso (para
+        // responder a un Despark, p. ej.) sigue siendo COMBAT_DECLARE_ATTACKERS:
+        // mirando solo la fase, un clic en tu Giver of Runes se tomaba por "esta
+        // ataca al rival elegido", el motor lo ignoraba y no pasaba nada. En
+        // local se pregunta al motor; el invitado de red no tiene InputQueue,
+        // y para el, con algo en la pila ya no se esta declarando.
+        final IGameController gc = getGameController();
+        if (gc instanceof forge.player.PlayerControllerHuman) {
+            return pendingInput(gc) instanceof forge.gamemodes.match.input.InputAttack;
+        }
+        if (gv.getStack() != null && !gv.getStack().isEmpty()) {
             return false;
         }
         return !payingMana && !isSelecting() && getSelectionMax() <= 0 && isMyTurn(gv);
@@ -4622,6 +4644,21 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
     @Override
     public <T> void reveal(final String message, final List<T> items) {
         hideRevealedCards();
+        // Si lo que se resuelve es tuyo y lo has puesto en automatico, sin
+        // "Entendido": un aviso que se va solo, y lo revelado ya esta en el
+        // registro. Ver AutoReveal.
+        if (interactive() && items != null && !items.isEmpty()
+                && AutoReveal.skipDialog(getGameController(), getGameView(), localPlayerView())) {
+            final List<String> names = new ArrayList<>();
+            for (final T o : items) {
+                names.add(o instanceof CardView ? forge.neo.card.CardText.nameOf((CardView) o) : defaultLabel(o));
+            }
+            final String text = (message == null || message.isBlank() ? "" : message + ": ")
+                    + String.join(", ", names);
+            trace("revelado sin dialogo (en automatico): %s", text);
+            uiRunLater(() -> table.showNotice(text));
+            return;
+        }
         super.reveal(message, items);
     }
 
@@ -5346,6 +5383,11 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
      * Si un asiento de esta pantalla ha ganado, segun la partida misma; null si
      * no se puede saber (invitado en red: la partida no esta aqui).
      */
+    /** Si un jugador de la partida es de esta pantalla (lo mismo que localWonFromGame). */
+    private boolean isMine(final forge.game.player.Player p) {
+        return p.getController() instanceof forge.player.PlayerControllerHuman h && h.getGui() == this;
+    }
+
     private Boolean localWonFromGame() {
         final GameView gv = getGameView();
         final forge.game.Game game = gv == null ? null : gv.getGame();
@@ -7836,6 +7878,42 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
         // Un maximo de 0 es "solo resaltar": quien llama ensenya lo suyo.
         if (max > 0 && showSelectionZone(list)) {
             selectionZoneShown.set(true);
+        } else if (max > 0) {
+            focusOpponentWithAllPicks(list);
+        }
+    }
+
+    /**
+     * Si TODO lo que se puede elegir esta en la mesa de UN rival, esa mesa a la
+     * vista (GitHub #4, 28-11-2026: Tragic Arrogance a cuatro, "Choose an
+     * Artifact" y en pantalla no habia ninguna carta elegible: eran del rival
+     * de otra pestanya). Si hay algo tuyo o de varios, no se mueve nada.
+     */
+    private void focusOpponentWithAllPicks(final List<CardView> list) {
+        if (!interactive() || list.isEmpty()) {
+            return;
+        }
+        final PlayerView me = localPlayerView();
+        PlayerView only = null;
+        for (final CardView c : list) {
+            if (c == null || c.getZone() != ZoneType.Battlefield || c.getController() == null) {
+                return;
+            }
+            final PlayerView who = c.getController();
+            if (me != null && who.getId() == me.getId()) {
+                return;
+            }
+            if (only == null) {
+                only = who;
+            } else if (only.getId() != who.getId()) {
+                return;
+            }
+        }
+        final PlayerView target = only;
+        final TableBinder b = binder;
+        final UiDispatcher ui = uiDispatcher();
+        if (target != null && b != null && ui != null) {
+            ui.runLater(() -> b.focusOpponent(target));
         }
     }
 
@@ -8611,11 +8689,20 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
             }
         }
 
+        // "NOMBRA UNA CARTA": las de la partida primero, con "Ver todas"
+        // (Discord, 29-11-2026, Conundrum Sphinx). Se lee aqui, en el hilo de
+        // la partida; el dialogo solo recibe los nombres. Ver NamesInGame.
+        final java.util.Set<String> inGame = !reveal && NamesInGame.isCardNameChoice(options)
+                ? NamesInGame.of(getGameView() == null ? null : getGameView().getGame(), this::isMine)
+                : null;
         final List<T> picked = askUser(reply -> {
             final ChoiceDialog<T> dialog = new ChoiceDialog<>(
                     title, options, lo, hi,
                     display == null ? NeoMatchUI::defaultLabel : display::apply,
                     handCardWidth(), null, ordered, reply::accept);
+            if (inGame != null) {
+                dialog.narrowTo(o -> NamesInGame.contains(inGame, o));
+            }
             javafx.scene.control.Label line = null;
             if (note != null) {
                 line = new javafx.scene.control.Label(note);
@@ -9863,7 +9950,7 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
      * for that"</i>. Lo que trae Forge, y lo que se copia:
      * <ul>
      *   <li><b>"Auto"</b>: todas en el orden en que vienen, de un click.
-     *   <li><b>"Usar siempre este orden"</b>, marcada de fabrica: el motor lo
+     *   <li><b>"Usar siempre este orden"</b>, desmarcada (Forge la trae marcada): el motor lo
      *       recuerda el resto de la partida y ya no pregunta cuando vuelvan a
      *       coincidir los mismos disparos. La memoria es suya
      *       ({@code PlayerControllerHuman.orderedSALookup}); nosotros solo le
@@ -9899,7 +9986,13 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
                         reply.accept(chosen);
                     });
             self.add(dialog);
-            dialog.offerRemember(true);
+            // Desmarcada de fabrica (en Forge viene marcada): Discord,
+            // 29-11-2026, "I prefer defaults to lean towards highest control".
+            dialog.offerRemember(false);
+            // Que significa el 1 (Discord, 29-11-2026: con solo "Resolve
+            // first" no se sabe si se ordena como se apilan o como se
+            // resuelven). Es como se resuelven, que es lo que pide el motor.
+            dialog.setContext(resolveOrderNote(all.size()));
             table.getOverlay().show(dialog);
         }, null);
         if (picked == null || picked.size() != all.size()) {
@@ -9909,6 +10002,16 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
             savedOrders = true;
         }
         return new IGuiGame.OrderResult<>(picked, keep.get());
+    }
+
+    /** La linea "el 1 se resuelve el primero" del dialogo de ordenar disparos. */
+    public static javafx.scene.control.Label resolveOrderNote(final int count) {
+        final javafx.scene.control.Label line =
+                new javafx.scene.control.Label(NeoText.get("order.hint.resolve", count));
+        line.getStyleClass().add("dialog-note");
+        line.setWrapText(true);
+        line.setMaxWidth(forge.neo.ui.UiScale.px(760));
+        return line;
     }
 
     /** Si el motor tiene algun orden de disparos guardado en esta partida. */
@@ -9933,8 +10036,8 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
 
     @Override
     public List<CardView> manipulateCardList(final String title, final Iterable<CardView> cards,
-                                             final Iterable<CardView> manipulable, final boolean toTop,
-                                             final boolean toBottom, final boolean toAnywhere) {
+                                             final Iterable<CardView> manipulable,
+                                             final forge.game.zone.ZoneType secondPile) {
         final List<CardView> out = new ArrayList<>();
         if (cards != null) {
             cards.forEach(out::add);

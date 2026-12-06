@@ -230,6 +230,114 @@ public final class DeckCollections {
      * @param own  si el mazo es tuyo (si hay que borrar el de origen)
      * @return null si ha ido bien, o la clave de texto del problema
      */
+    /**
+     * <b>Renombrar un mazo tuyo sin abrir el editor</b> (Discord, 21-11-2026),
+     * en su sitio: su coleccion ({@code in}) o "Mis mazos" ({@code in} null).
+     * Como "Renombrar" + "Guardar" en el editor ({@code DeckEditor.save}): se
+     * guarda con el nombre nuevo en el MISMO almacen y se borra el viejo. La
+     * marca de bracket va por nombre: se lleva al nuevo. Si el nombre ya es de
+     * otro mazo, NO se pisa. Lo usan el PC ({@code HomeScreen}) y Android.
+     *
+     * @return null si ha ido bien (o no habia nada que hacer), o la clave de
+     *         {@code NeoText} del problema, con el nombre nuevo de argumento
+     */
+    public static synchronized String renameDeck(final NeoFormat format, final String in,
+                                                 final Deck deck, final String name) {
+        final String to = name == null ? "" : name.trim();
+        if (deck == null || to.isEmpty() || to.equals(deck.getName())) {
+            return null;
+        }
+        final IStorage<Deck> store = in == null ? format.storage() : storage(format, in);
+        if (store == null) {
+            return "home.collection.error.disk";
+        }
+        if (store.contains(to)) {
+            return "deck.rename.taken";
+        }
+        final String from = deck.getName();
+        final Integer bracket = DeckBracket.marked(format, from);
+        store.add(new Deck(deck, to));
+        if (!store.contains(to)) {
+            return "home.collection.error.disk";
+        }
+        store.delete(from);
+        if (bracket != null) {
+            DeckBracket.mark(format, from, null);
+            DeckBracket.mark(format, to, bracket);
+        }
+        return null;
+    }
+
+    /**
+     * Una copia del mazo con otro nombre (Discord, 22-11-2026: <i>"a duplicate
+     * button with following rename prompt to duplicate the deck in the current
+     * collection"</i>), para probar cambios sin perder el bueno. Va al MISMO
+     * almacen si es tuyo ({@code own}); uno de Forge o de internet, a "Mis
+     * mazos" del formato, que es donde se puede tocar. Lleva su marca de
+     * bracket y sus notas (el comentario viaja con {@code new Deck(deck, to)}).
+     * Nunca pisa otro mazo. Devuelve null si ha ido bien, o la clave del
+     * problema ({@code deck.rename.taken} con el nombre).
+     */
+    public static synchronized String duplicateDeck(final NeoFormat format, final String in,
+                                                    final boolean own, final Deck deck,
+                                                    final String name) {
+        final String to = name == null ? "" : name.trim();
+        if (deck == null || to.isEmpty()) {
+            return "home.collection.error.disk";
+        }
+        final IStorage<Deck> store = !own || in == null ? format.storage() : storage(format, in);
+        if (store == null) {
+            return "home.collection.error.disk";
+        }
+        if (store.contains(to)) {
+            return "deck.rename.taken";
+        }
+        store.add(new Deck(deck, to));
+        if (!store.contains(to)) {
+            return "home.collection.error.disk";
+        }
+        final Integer bracket = DeckBracket.marked(format, deck.getName());
+        if (bracket != null) {
+            DeckBracket.mark(format, to, bracket);
+        }
+        return null;
+    }
+
+    /** El nombre que se ofrece para la copia: "X (2)", o el siguiente libre. */
+    public static synchronized String duplicateName(final NeoFormat format, final String in,
+                                                    final boolean own, final Deck deck) {
+        final IStorage<Deck> store = !own || in == null ? format.storage() : storage(format, in);
+        final String base = deck == null ? "" : deck.getName();
+        if (store == null) {
+            return base + " (2)";
+        }
+        // Si ya es una copia ("X (3)"), la siguiente parte de "X", no de "X (3) (2)".
+        final String root = base.replaceFirst("\\s\\(\\d+\\)$", "");
+        if (!store.contains(root + " (2)")) {
+            return root + " (2)";
+        }
+        return freeName(store, root);
+    }
+
+    /**
+     * Guarda las notas del mazo en su sitio ({@link DeckNotes}): se le pone el
+     * comentario y se vuelve a escribir el {@code .dck} en el mismo almacen.
+     * Solo para un mazo tuyo. Devuelve null o la clave del problema.
+     */
+    public static synchronized String saveNotes(final NeoFormat format, final String in,
+                                                final Deck deck, final String notes) {
+        if (deck == null) {
+            return "home.collection.error.disk";
+        }
+        final IStorage<Deck> store = in == null ? format.storage() : storage(format, in);
+        if (store == null) {
+            return "home.collection.error.disk";
+        }
+        DeckNotes.set(deck, notes);
+        store.add(deck);
+        return null;
+    }
+
     public static synchronized String move(final NeoFormat format, final Deck deck,
                                            final String from, final boolean own,
                                            final String to) {

@@ -161,11 +161,53 @@ public final class NeoSettings {
         } else {
             pct = getInt(HOVER_ZOOM, HOVER_ZOOM_DEFAULT);
         }
-        // Suelo en 100 (sin ampliar) y techo en 150: por debajo la carta
-        // encogeria al pasar el raton, que no lo quiere nadie, y por encima
-        // pisa al clic derecho.
-        pct = Math.max(100, Math.min(150, pct));
+        // Suelo en 100 (sin ampliar) y techo en 200: por debajo la carta
+        // encogeria al pasar el raton, que no lo quiere nadie. El techo era 150
+        // (mas alla pisa al clic derecho), y se subio a 200 por GitHub #2
+        // (28-11-2026: "Would also be nice if the on hover setting went to more
+        // than 150%"): en pantallas muy anchas la mano se ve diminuta.
+        pct = Math.max(100, Math.min(200, pct));
         return pct / 100.0;
+    }
+
+    /**
+     * <b>El tamanyo de las cartas de la mano</b>, como factor (GitHub #2,
+     * 28-11-2026: <i>"a setting to scale the cards in my hand"</i>, y otro
+     * jugador: <i>"On ultra wide screens the hand looks actually tiny"</i>).
+     * 100 % es lo de siempre; hasta 200 %. La fila de la mano crece con ella
+     * (con techo, ver {@code TableScreen}), y la mesa cede el sitio.
+     * {@code -Dneo.handScale=N} lo fuerza.
+     */
+    public static final String HAND_SCALE = "handScale";
+
+    /**
+     * El coste de mana en grande sobre las cartas de la mano (GitHub #3,
+     * 28-11-2026), como el overlay del Forge de siempre. Apagado de fabrica.
+     * {@code -Dneo.handCost=true} lo fuerza.
+     */
+    public static final String HAND_COST = "handCostOverlay";
+
+    public static boolean handCost() {
+        final String forced = System.getProperty("neo.handCost");
+        if (forced != null && !forced.isEmpty()) {
+            return Boolean.parseBoolean(forced);
+        }
+        return getBool(HAND_COST, false);
+    }
+
+    public static double handScale() {
+        final String forced = System.getProperty("neo.handScale");
+        int pct;
+        if (forced != null && !forced.isEmpty()) {
+            try {
+                pct = Integer.parseInt(forced.trim());
+            } catch (final NumberFormatException e) {
+                pct = 100;
+            }
+        } else {
+            pct = getInt(HAND_SCALE, 100);
+        }
+        return Math.max(100, Math.min(200, pct)) / 100.0;
     }
 
     /**
@@ -274,6 +316,21 @@ public final class NeoSettings {
      * {@code forge.neo.match.TwoHeadedGiant}.
      */
     public static final String TWO_HEADED_GIANT = "twoHeadedGiant";
+
+    /**
+     * Duel Commander (GitHub #5): Commander a uno contra uno con 20 vidas. En
+     * el pie del inicio, recordado y apagado de fabrica. {@code -Dneo.duelCommander=true}
+     * lo fuerza. Ver {@code forge.neo.match.DuelCommander}.
+     */
+    public static final String DUEL_COMMANDER = "duelCommander";
+
+    public static boolean duelCommander() {
+        final String forced = System.getProperty("neo.duelCommander");
+        if (forced != null && !forced.isEmpty()) {
+            return Boolean.parseBoolean(forced);
+        }
+        return getBool(DUEL_COMMANDER, false);
+    }
 
     public static boolean twoHeadedGiant() {
         final String forced = System.getProperty("neo.2hg");
@@ -1028,6 +1085,59 @@ public final class NeoSettings {
         }
     }
 
+    /**
+     * EL COLOR DE LAS FLECHAS DE COMBATE (Discord, 25-11-2026: <i>"I find
+     * blocking very confusing"</i>, <i>"it just need a thicker color like
+     * yellow ... or maybe add a custom color picker"</i>). Una por clase de
+     * flecha, ataque y bloqueo, con la misma lista de colores y el indice
+     * {@link #ARROW_CUSTOM_INDEX} para el personalizado. Las mismas claves en
+     * Android, que las lee de aqui.
+     */
+    public static final String ATTACK_ARROW_COLOR = "attackArrowColor";
+    public static final String ATTACK_ARROW_CUSTOM = "attackArrowCustom";
+    public static final String BLOCK_ARROW_COLOR = "blockArrowColor";
+    public static final String BLOCK_ARROW_CUSTOM = "blockArrowCustom";
+
+    /**
+     * El 0 es "el de fabrica" de cada una: rojo el ataque y DORADO el bloqueo,
+     * como en Arena y como Android desde su decision 646 (el azul de antes se
+     * perdia contra la linea de combate y el arte de las cartas).
+     */
+    public static final String[] ARROW_COLOR_KEYS = {"default", "red", "yellow", "blue", "white", "pink", "lime"};
+    public static final String[] ARROW_COLORS = {null, "#E5484D", "#FFE14D", "#4DD9FF", "#FFFFFF", "#FF6FD8", "#B8FF3C"};
+    public static final String ATTACK_ARROW_DEFAULT = "#D9534F";
+    public static final String BLOCK_ARROW_DEFAULT = "#F2C14E";
+    public static final int ARROW_CUSTOM_INDEX = ARROW_COLORS.length;
+
+    public static int arrowColorIndex(final boolean attack) {
+        return Math.max(0, Math.min(ARROW_CUSTOM_INDEX,
+                getInt(attack ? ATTACK_ARROW_COLOR : BLOCK_ARROW_COLOR, 0)));
+    }
+
+    /** El color de esa flecha en {@code #RRGGBB}. */
+    public static String arrowColor(final boolean attack) {
+        final int i = arrowColorIndex(attack);
+        if (i == ARROW_CUSTOM_INDEX) {
+            return arrowCustom(attack);
+        }
+        return i == 0 ? (attack ? ATTACK_ARROW_DEFAULT : BLOCK_ARROW_DEFAULT) : ARROW_COLORS[i];
+    }
+
+    /** El personalizado de esa flecha, o el de fabrica si no hay ninguno valido. */
+    public static String arrowCustom(final boolean attack) {
+        final String hex = hexColor(get(attack ? ATTACK_ARROW_CUSTOM : BLOCK_ARROW_CUSTOM, ""));
+        return hex != null ? hex : attack ? ATTACK_ARROW_DEFAULT : BLOCK_ARROW_DEFAULT;
+    }
+
+    /** Guarda el personalizado y lo deja elegido. Lo que no sea un color no se guarda. */
+    public static void setArrowCustom(final boolean attack, final String color) {
+        final String hex = hexColor(color);
+        if (hex != null) {
+            set(attack ? ATTACK_ARROW_CUSTOM : BLOCK_ARROW_CUSTOM, hex);
+            setInt(attack ? ATTACK_ARROW_COLOR : BLOCK_ARROW_COLOR, ARROW_CUSTOM_INDEX);
+        }
+    }
+
     /** {@code #RRGGBB} en mayusculas, o null. Acepta {@code RRGGBB}, {@code #RRGGBBAA} y {@code 0xRRGGBBAA}. */
     public static String hexColor(final String s) {
         if (s == null) {
@@ -1218,6 +1328,20 @@ public final class NeoSettings {
     public static boolean lenientMacroPlayback() {
         return getBool(LENIENT_MACRO_PLAYBACK, false);
     }
+
+    /**
+     * Pasar la prioridad sola en cuanto lanzas un hechizo o activas una
+     * habilidad, como en Arena: se resuelve salvo que un rival responda.
+     *
+     * <p>Discord, 29-11-2026: <i>"is there a way to pass priority after using
+     * the stack? like in arena, when you cast one spell, it automatically
+     * passes priority unless an opponent reacts"</i>. <b>Apagado</b> de fabrica
+     * (AUDITORIA §1). Solo vale con {@link #AUTO_PASS} encendido, asi que
+     * "Control total" (que lo apaga) es la forma de quedarse la prioridad —
+     * el "mantener Ctrl" de Arena. Lo decide {@code SafeActions.Guarded}, en
+     * el hilo de la partida. Solo PC: Android no tiene "Control total" a mano.
+     */
+    public static final String PASS_AFTER_CAST = "passAfterCast";
 
     /**
      * Que los disparos de TUS reliquias de Ascenso se resuelvan solos.

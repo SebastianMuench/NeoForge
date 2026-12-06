@@ -1039,7 +1039,8 @@ final class NeoAppDebug {
                 });
         // Con "Auto" y "Usar siempre este orden", como sale jugando (el motor
         // ofrece recordarlo al ordenar disparos: NeoMatchUI.orderRemembering).
-        dialog.offerRemember(true);
+        dialog.offerRemember(false);
+        dialog.setContext(forge.neo.match.NeoMatchUI.resolveOrderNote(triggers.size()));
         app.table.getOverlay().show(dialog);
         // -Dneo.mock.orderAuto=true pulsa "Auto" como lo haria el jugador: tiene
         // que contestar ya (sale el "orden elegido" con las cuatro en el orden
@@ -1226,6 +1227,13 @@ final class NeoAppDebug {
         final forge.neo.ui.ChoiceDialog<String> dialog = new forge.neo.ui.ChoiceDialog<>(
                 types ? "Choose a creature type" : "Choose a card name", names, 1, 1, null, 132,
                 picked -> System.out.println("[card-name] elegido: " + picked));
+        // -Dneo.choice.inGame=Sol Ring|Lightning Bolt|...: como en una partida,
+        // solo esas con la casilla "Ver todas" (NamesInGame).
+        final String inGame = System.getProperty("neo.choice.inGame", "");
+        if (!inGame.isEmpty()) {
+            final java.util.Set<String> keep = new java.util.HashSet<>(java.util.Arrays.asList(inGame.split("\\|")));
+            dialog.narrowTo(keep::contains);
+        }
         app.table.getOverlay().show(dialog);
         System.out.printf(java.util.Locale.ROOT, "[card-name] %d nombres, dialogo en %d ms%n",
                 names.size(), (System.nanoTime() - t0) / 1_000_000);
@@ -1363,7 +1371,15 @@ final class NeoAppDebug {
         if (theirs.size() > 1 && mine.size() > 1) {
             links.add(new Object[] {mine.get(1), theirs.get(1), CombatOverlay.Kind.TARGET});
         }
+        // Un segundo bloqueo, para ver dos parejas a la vez y la del foco.
+        if (theirs.size() > 2 && mine.size() > 2) {
+            links.add(new Object[] {theirs.get(2), mine.get(2), CombatOverlay.Kind.BLOCK});
+        }
         app.table.setCombatLinks(links);
+        // -Dneo.arrows.focusTest=true: como con el raton sobre el primer bloqueador.
+        if (Boolean.getBoolean("neo.arrows.focusTest") && !theirs.isEmpty()) {
+            app.table.focusCombatForTest(theirs.get(0));
+        }
         app.table.setPrompt("Maqueta con flechas de combate (--mock-combat).");
     }
 
@@ -2535,6 +2551,52 @@ final class NeoAppDebug {
      */
     /** Si la captura de combate debe ampliar antes una carta girada. */
     boolean zoomOnCombat;
+
+    /**
+     * -Dneo.zoom.countersAt=ms (con una partida, p. ej. el puzzle
+     * tools/puzzles-prueba/ZZ_contadores.pzl): a los ms, amplia tu primera
+     * carta con contadores y hace clic en su primer contador, para capturar lo
+     * que hace (forge.neo.card.CounterHelp). Sin raton no hay otra forma.
+     */
+    void zoomFirstCounterLater() {
+        final long at = Long.getLong("neo.zoom.countersAt", -1L);
+        if (at < 0) {
+            return;
+        }
+        final javafx.animation.PauseTransition t =
+                new javafx.animation.PauseTransition(javafx.util.Duration.millis(at));
+        t.setOnFinished(e -> {
+            if (app.table == null) {
+                System.out.println("[zoom] sin mesa");
+                return;
+            }
+            for (final javafx.scene.Node n : app.table.selfFieldNodes()) {
+                final forge.neo.card.CardNode cn = (forge.neo.card.CardNode) n;
+                if (cn.getCard() != null && cn.getCard().getCounters() != null
+                        && !cn.getCard().getCounters().isEmpty()) {
+                    app.table.showZoom(cn.getCard());
+                    final javafx.animation.PauseTransition c =
+                            new javafx.animation.PauseTransition(javafx.util.Duration.millis(600));
+                    c.setOnFinished(ev -> {
+                        final javafx.scene.Node box = app.scene.getRoot().lookup("#zoom-counters");
+                        if (box instanceof javafx.scene.layout.Pane pane
+                                && pane.getChildren().get(0) instanceof javafx.scene.layout.Pane flow
+                                && !flow.getChildren().isEmpty()) {
+                            flow.getChildren().get(Integer.getInteger("neo.zoom.counterIndex", 0)).fireEvent(
+                                    new javafx.scene.input.MouseEvent(javafx.scene.input.MouseEvent.MOUSE_CLICKED,
+                                            0, 0, 0, 0, javafx.scene.input.MouseButton.PRIMARY, 1, false, false,
+                                            false, false, true, false, false, true, false, true, null));
+                            System.out.println("[zoom] contador clicado");
+                        }
+                    });
+                    c.play();
+                    return;
+                }
+            }
+            System.out.println("[zoom] ninguna carta tuya con contadores");
+        });
+        t.play();
+    }
 
     /** Esperar a que haya algo en el stack en vez de a que haya combate. */
     boolean stackNotEmpty;

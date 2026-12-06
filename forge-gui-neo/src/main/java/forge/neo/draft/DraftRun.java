@@ -99,6 +99,28 @@ public final class DraftRun {
      * <p>Lo llama quien escribe el evento ({@code NeoDraft.save}) ANTES de
      * abrir el {@code DraftRun}, para que {@link #splitIfNeeded} no lo toque.
      */
+    /**
+     * Quien se sento en cada asiento del draft ({@link DraftSeats}), guardado
+     * al guardar el draft. Solo los drafts: en un sellado no hay asientos.
+     */
+    public static void saveSeats(final String eventName, final List<DraftSeats.Seat> seats) {
+        NeoSettings.set(Kind.DRAFT.prefix() + "." + eventName + ".seats",
+                seats == null || seats.isEmpty() ? null : DraftSeats.serialize(seats));
+        NeoSettings.save();
+    }
+
+    /**
+     * Los asientos de este draft, uno por rival en el orden de {@link
+     * #opponents()}; vacio en un sellado o en un draft de antes del
+     * 18-11-2026, que siguen saliendo como "Rival N".
+     */
+    public List<DraftSeats.Seat> seats() {
+        if (kind != Kind.DRAFT) {
+            return java.util.Collections.emptyList();
+        }
+        return DraftSeats.parse(NeoSettings.get(key("seats"), null));
+    }
+
     public static void markSplit(final String eventName, final Kind kind) {
         NeoSettings.setBool(kind.prefix() + "." + eventName + ".split", true);
         NeoSettings.save();
@@ -462,6 +484,47 @@ public final class DraftRun {
         return isEliminated() || isCompleted();
     }
 
+    /**
+     * LOS EVENTOS EN EL ORDEN EN QUE SE BUSCAN (Discord, 20-11-2026: <i>"store
+     * completed events together in a folder or to at least reverse the order
+     * of the list? It seems weird to scroll to the bottom of the page to get to
+     * the draft you are playing currently"</i>): primero los que estan en
+     * curso, despues los terminados, y en cada grupo el mas nuevo arriba. El
+     * almacen de Forge los daba por nombre, asi que el ultimo draft quedaba al
+     * final. Lo usan la pantalla de eventos del PC y la de Android.
+     */
+    public static List<DraftRun> sorted(final Kind kind) {
+        final List<DraftRun> out = saved(kind);
+        final java.util.Map<String, Long> made = new java.util.HashMap<>();
+        for (final DraftRun r : out) {
+            made.put(r.getName(), r.created());
+        }
+        out.sort(java.util.Comparator.comparing(DraftRun::isOver)
+                .thenComparing((DraftRun r) -> made.getOrDefault(r.getName(), 0L),
+                        java.util.Comparator.reverseOrder()));
+        return out;
+    }
+
+    /**
+     * Cuando se creo: la fecha de creacion de su carpeta en
+     * {@code decks/draft} o {@code decks/sealed} (la de modificacion cambia al
+     * retocar el mazo). 0 si no se sabe.
+     */
+    public long created() {
+        try {
+            final java.io.File dir = new java.io.File(kind == Kind.SEALED
+                    ? forge.localinstance.properties.ForgeConstants.DECK_SEALED_DIR
+                    : forge.localinstance.properties.ForgeConstants.DECK_DRAFT_DIR, name);
+            if (!dir.exists()) {
+                return 0L;
+            }
+            return java.nio.file.Files.readAttributes(dir.toPath(),
+                    java.nio.file.attribute.BasicFileAttributes.class).creationTime().toMillis();
+        } catch (final java.io.IOException | RuntimeException e) {
+            return 0L;
+        }
+    }
+
     /** Tu mazo del draft. */
     public Deck getDeck() {
         final DeckGroup g = group(name, kind);
@@ -527,6 +590,7 @@ public final class DraftRun {
         NeoSettings.set(key("arena"), null);
         NeoSettings.set(key("pods"), null);
         NeoSettings.set(key("label"), null);
+        NeoSettings.set(key("seats"), null);
         if (name.equals(NeoSettings.get(currentKey(kind), null))) {
             NeoSettings.set(currentKey(kind), null);
         }

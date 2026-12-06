@@ -112,6 +112,16 @@ public class TableScreen extends Pane {
     private final CombatOverlay combatOverlay = new CombatOverlay();
     /** Los destellos de "esto acaba de recibir". Ver {@link ImpactLayer}. */
     private final ImpactLayer impactLayer = new ImpactLayer();
+
+    /**
+     * Lo enganchado a una carta, abierto al pasar el raton (modo apilado). Por
+     * encima de la mesa y por debajo de los dialogos. Ver {@link AttachFan}.
+     */
+    private final AttachFan attachFan = new AttachFan();
+
+    public AttachFan attachFan() {
+        return attachFan;
+    }
     private final Overlay overlay = new Overlay();
     private final PromptBanner promptBanner;
     private final TurnBanner turnBanner;
@@ -525,7 +535,7 @@ public class TableScreen extends Pane {
         spotlight.setFill(javafx.scene.paint.Color.TRANSPARENT);
 
         getChildren().addAll(opponentTabs, opponentBar, viewport,
-                selfBar, hand, commandZone, phaseRail, side, combatOverlay, impactLayer, logButton, turnButton, viewButton, menuButton, chatButton, macroRecordButton, macroPlayButton, cooldownBadge,
+                selfBar, hand, commandZone, phaseRail, side, combatOverlay, impactLayer, attachFan, logButton, turnButton, viewButton, menuButton, chatButton, macroRecordButton, macroPlayButton, cooldownBadge,
                 stackChip, promptBanner, notices, turnBanner, coinFlip, diceRoll, playerDetails, zoomBadge, macroBadge, spotlight,
                 handPeek, overlay, menuOverlay, zoomOverlay, curtain);
         curtain.getStyleClass().add("hotseat-curtain");
@@ -751,7 +761,7 @@ public class TableScreen extends Pane {
         double chipW = 0;
         if (folded) {
             abW = Math.min(UiScale.px(620), Math.max(UiScale.px(400), contentW * 0.40));
-            abH = actionBar.prefHeight(abW);
+            abH = steadyActionBarH.of(actionBar.prefHeight(abW), abW);
             chipW = stackChip.prefWidth(-1);
             selfBar.setRightReserve(abW + chipW + PAD * 3);
         }
@@ -865,6 +875,7 @@ public class TableScreen extends Pane {
         for (final PlayerBar b : oppBars) {
             oppBarH = Math.max(oppBarH, b.prefHeight(seatW));
         }
+        oppBarH = steadyOppBarH.of(oppBarH, seatW * 10 + oppBars.size());
         // Junto a la mano: la ficha va despues de la columna de botones de la
         // esquina (registro, turno, pausa...), que es de donde empieza la mano.
         final double cardX = PAD + mbW + PAD;
@@ -874,15 +885,19 @@ public class TableScreen extends Pane {
                 ? Math.min(contentW * 0.36, Math.max(UiScale.px(300), selfBar.prefWidth(-1) + 4))
                 : 0;
         final double cardH = barBesideHand ? selfBar.prefHeight(cardW) : 0;
-        final double selfBarH = barBesideHand ? 0 : Math.max(selfBar.prefHeight(contentW), abH);
-        double handH = Math.min(hand.prefHeight(contentW), h * 0.205);
+        final double selfBarH = barBesideHand ? 0
+                : steadySelfBarH.of(Math.max(selfBar.prefHeight(contentW), abH), contentW * 10 + (folded ? 1 : 0));
+        // El techo crece con el tamanyo de la mano (GitHub #2), hasta el 40 %.
+        double handH = Math.min(hand.prefHeight(contentW),
+                h * Math.min(0.40, 0.205 * forge.neo.NeoSettings.handScale()));
         // La ficha cabe entera en la fila de la mano: si es mas alta, la fila crece.
         handH = Math.max(handH, cardH);
 
         // Si la ventana es baja, la mano cede altura antes que los campos:
         // es mejor ver la mesa entera con la mano un poco recortada que al
         // reves.
-        final double fixed = coachH + phaseRail.arenaHeight(contentW) + tabsH + oppBarH + selfBarH + LINE_H;
+        final double railH = steadyRailH.of(phaseRail.arenaHeight(contentW), contentW);
+        final double fixed = coachH + railH + tabsH + oppBarH + selfBarH + LINE_H;
         final double minFields = cardWidth * 1.2;
         if (fixed + handH + minFields > h) {
             handH = Math.max(cardWidth * 0.7, h - fixed - minFields);
@@ -894,7 +909,7 @@ public class TableScreen extends Pane {
         final double oppH = multi ? fieldsH * MULTI_OPP_SHARE : fieldsH / 2.0;
         final double selfH = fieldsH - oppH;
 
-        final double phaseH = phaseRail.arenaHeight(contentW);
+        final double phaseH = railH;
         phaseRail.resizeRelocate(0, coachH, contentW, phaseH);
         double y = coachH + phaseH;
         if (tabsH > 0) {
@@ -1364,6 +1379,41 @@ public class TableScreen extends Pane {
         gesture(Gesture.BOARD_ZOOM);
     }
 
+    /**
+     * UN ALTO QUE SOLO CRECE (Discord, 24-11-2026, con video: <i>"the UI keeps
+     * moving around and resizing itself for no reason"</i>). Las filas de
+     * arriba y de abajo se cobran su alto ANTES de repartir el resto entre las
+     * mesas, asi que si ese alto cambia, cambian TODAS las cartas. Y cambiaba
+     * a cada rato sin que el jugador hiciera nada: con la columna plegada el
+     * prompt va en la fila de tu barra, y desde la 1.0.53 (12-11-2026) su borde
+     * pasaba de 1 a 2 px cada vez que te tocaba (el rojo de :awaiting, ya
+     * igualado en neo.css), ademas de pasar de una linea ("Waiting for...") a
+     * tres ("Audrey plays / Turn 27 / On the stack: 2"); y las
+     * barras de los rivales, al tercio de ancho, saltan de linea segun los
+     * chips que lleven (TURN, "1 spell"...). Ahora cada fila recuerda lo mas
+     * alto que ha necesitado con ese ancho y no vuelve a encoger: se reparte
+     * una vez y se queda quieta. Con otro ancho (otra ventana, otro numero de
+     * rivales) se vuelve a medir.
+     */
+    private static final class SteadyHeight {
+        private double max;
+        private double key = Double.NaN;
+
+        double of(final double now, final double widthKey) {
+            if (Math.abs(widthKey - key) > 0.5) {
+                key = widthKey;
+                max = 0;
+            }
+            max = Math.max(max, now);
+            return max;
+        }
+    }
+
+    private final SteadyHeight steadyActionBarH = new SteadyHeight();
+    private final SteadyHeight steadyOppBarH = new SteadyHeight();
+    private final SteadyHeight steadySelfBarH = new SteadyHeight();
+    private final SteadyHeight steadyRailH = new SteadyHeight();
+
     /** Vuelve a la mesa entera. */
     public void resetBoardZoom() {
         zoom = 1;
@@ -1645,6 +1695,18 @@ public class TableScreen extends Pane {
             n.setCard(cv);
         }
         n.setOrigin(originLabel(cv));
+        n.setBigCost(forge.neo.NeoSettings.handCost() ? bigCostOf(cv) : null);
+    }
+
+    /** El coste de la cara de arriba para el coste grande (GitHub #3); null sin coste (tierras). */
+    private static String bigCostOf(final CardView cv) {
+        try {
+            final forge.card.mana.ManaCost cost = cv == null || cv.getCurrentState() == null
+                    ? null : cv.getCurrentState().getManaCost();
+            return cost == null || cost.isNoCost() ? null : cost.getSimpleString();
+        } catch (final RuntimeException e) {
+            return null;
+        }
     }
 
     /** "Cementerio" o "Exilio" para una carta que no es de la mano; null si lo es. */
@@ -1654,7 +1716,8 @@ public class TableScreen extends Pane {
             return null;
         }
         return NeoText.get(z == forge.game.zone.ZoneType.Graveyard ? "hand.from.graveyard"
-                : z == forge.game.zone.ZoneType.Exile ? "hand.from.exile" : "hand.from.other");
+                : z == forge.game.zone.ZoneType.Exile ? "hand.from.exile"
+                : z == forge.game.zone.ZoneType.Library ? "zoneName.library" : "hand.from.other");
     }
 
     /** Lo que se ensenya en la mano sin estar en ella. Ver {@link #setHandOutside}. */
@@ -2079,9 +2142,57 @@ public class TableScreen extends Pane {
         applyDetailSetting();
         detail.show(n.getCard());
         showBigCard(n);
+        focusCombat(n);
         if (onCardHover != null) {
             onCardHover.accept(n);
         }
+    }
+
+    /** Solo pruebas (-Dneo.arrows.focusTest): el foco de las flechas sin raton. */
+    public void focusCombatForTest(final Object entity) {
+        combatOverlay.setFocus(entity);
+    }
+
+    /** La carta que enciende su pareja de combate (CombatOverlay.setFocus). */
+    private CardNode combatFocusOf;
+
+    /**
+     * Con el raton sobre una carta del combate, su pareja (atacante y
+     * bloqueadores) se ve entera y el resto de flechas se apaga (Discord,
+     * 25-11-2026: <i>"I find blocking very confusing"</i>). Se suelta al salir
+     * de la carta o si la carta se va de la escena.
+     */
+    private void focusCombat(final CardNode n) {
+        // Con el foco de prueba puesto (-Dneo.arrows.focusName), el raton de
+        // los clics simulados no lo pisa.
+        if (n == null || n == combatFocusOf || System.getProperty("neo.arrows.focusName") != null) {
+            return;
+        }
+        combatFocusOf = n;
+        combatOverlay.setFocus(n.getCard());
+        // Los dos oyentes se quitan juntos, salga como salga: si no, cada
+        // vuelta del raton a la misma carta dejaria uno mas colgado de ella.
+        final Runnable[] release = new Runnable[1];
+        final javafx.beans.value.ChangeListener<Boolean> out = (o, was, is) -> {
+            if (!is) {
+                release[0].run();
+            }
+        };
+        final javafx.beans.value.ChangeListener<javafx.scene.Scene> gone = (o, was, is) -> {
+            if (is == null) {
+                release[0].run();
+            }
+        };
+        release[0] = () -> {
+            n.hoverProperty().removeListener(out);
+            n.sceneProperty().removeListener(gone);
+            if (combatFocusOf == n) {
+                combatFocusOf = null;
+                combatOverlay.setFocus(null);
+            }
+        };
+        n.hoverProperty().addListener(out);
+        n.sceneProperty().addListener(gone);
     }
 
     // ---------------------------------------------------------------
@@ -4259,13 +4370,28 @@ public class TableScreen extends Pane {
         for (final PlayerField f : oppFields) {
             f.setSelectableTest(this.selectable);
         }
+        final Predicate<Object> picked = this.highlighted;
         for (final CardNode n : everyNode()) {
             final CardView cv = n.getCard();
             n.setSelectable(cv != null && test != null && test.test(cv));
+            // Y lo ya elegido: reagrupar puede haber fabricado este nodo, y
+            // sin esto se quedaria sin su marca (ver setHighlighted).
+            n.setHighlighted(cv != null && picked != null && picked.test(cv));
         }
         // Y la pestanya del rival que no se esta viendo, si lo que hay que
         // elegir esta en SU mesa. Ver OpponentTabs.setPickable.
         opponentTabs.refreshPickable();
+    }
+
+    /**
+     * Vuelve a repartir lo ELEGIBLE por los nodos que acaban de nacer. Lo
+     * llama {@code TableBinder} tras cada repintado, como el resaltado del
+     * motor (GitHub #4, 28-11-2026): al cambiar a la pestanya de otro rival a
+     * mitad de una eleccion (Tragic Arrogance a cuatro), sus cartas salian sin
+     * el borde azul y no habia forma de saber cuales elegir.
+     */
+    public void reapplySelectable() {
+        setSelectable(selectable);
     }
 
     /** Las zonas en las que se mira si un rival tiene algo que elegir. */
@@ -4786,8 +4912,38 @@ public class TableScreen extends Pane {
         this.actionable = strength;
         for (final CardNode n : everyNode()) {
             final CardView cv = n.getCard();
-            n.setActionable(cv == null || strength == null ? 0 : strength.applyAsInt(cv));
+            int s = cv == null || strength == null ? 0 : strength.applyAsInt(cv);
+            // UNA PILA DE IGUALES: el motor marca cartas sueltas, y la que
+            // "Auto" giraria puede ser la tercera de ocho Montanyas, no la de
+            // delante. La pila se pinta con lo mas fuerte de sus cartas y lleva
+            // cuantas giraria (Discord, 22-11-2026).
+            if (n.getParent() instanceof CardStackNode stack && stack.getFront() == n
+                    && stack.getStackSize() > 1 && strength != null) {
+                int planned = 0;
+                for (final CardView m : stack.getMembers()) {
+                    final int ms = m == null ? 0 : strength.applyAsInt(m);
+                    s = Math.max(s, ms);
+                    if (ms >= 2) {
+                        planned++;
+                    }
+                }
+                stack.setAutoTapCount(planned);
+            } else if (n.getParent() instanceof CardStackNode stack && stack.getFront() == n) {
+                // Suelta, su "x1" (como Android, decision 712: "counting above
+                // the lands that are about to be tapped").
+                stack.setAutoTapCount(strength != null && s >= 2 ? 1 : 0);
+            }
+            n.setActionable(s);
+            // Una tierra jugable que entraria girada ahora mismo: discontinua.
+            n.setEntersTapped(s >= 1 && entersTapped(cv));
         }
+    }
+
+    /** Si {@code cv} es una tierra fuera del campo que, jugada ahora, entraria girada. */
+    private static boolean entersTapped(final CardView cv) {
+        return cv.getZone() != forge.game.zone.ZoneType.Battlefield
+                && cv.getCurrentState() != null && cv.getCurrentState().isLand()
+                && forge.neo.card.EntersTapped.ofId(cv.getId());
     }
 
     private java.util.function.ToIntFunction<CardView> actionable;
@@ -5447,6 +5603,19 @@ public class TableScreen extends Pane {
      */
     public void setCombatLinks(final List<Object[]> links) {
         combatOverlay.setLinks(links);
+        // Solo pruebas: -Dneo.arrows.focusName=Carta, como con el raton encima.
+        final String focusName = System.getProperty("neo.arrows.focusName");
+        if (focusName != null && links != null) {
+            for (final Object[] t : links) {
+                for (int i = 0; i < 2 && t != null && i < t.length; i++) {
+                    if (t[i] instanceof CardView cv && cv.getCurrentState() != null
+                            && focusName.equals(cv.getCurrentState().getName())) {
+                        combatOverlay.setFocus(cv);
+                        return;
+                    }
+                }
+            }
+        }
     }
 
     /** Cuantas flechas hay ahora mismo. Solo para verificar con capturas. */
@@ -6092,9 +6261,13 @@ public class TableScreen extends Pane {
         for (final PlayerField f : oppFields) {
             f.setPickedTest(picked);
         }
+        final Predicate<CardView> canPick = this.selectable;
         for (final CardNode n : everyNode()) {
             final CardView cv = n.getCard();
             n.setHighlighted(cv != null && test != null && test.test(cv));
+            // Y lo elegible: reagrupar puede haber fabricado este nodo, y se
+            // quedaria sin su borde azul (GitHub #4; ver setSelectable).
+            n.setSelectable(cv != null && canPick != null && canPick.test(cv));
         }
         for (final PlayerBar b : allBars()) {
             b.setHighlighted(test != null && b.getPlayer() != null

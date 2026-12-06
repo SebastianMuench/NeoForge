@@ -13,6 +13,7 @@ import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
+import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.scene.text.TextAlignment;
@@ -36,9 +37,12 @@ public final class DeckTile extends VBox {
 
     private final Deck deck;
     private final CardNode cover;
+    /** El ancho de la carta, para colocar la pastilla del bracket bajo su nombre. */
+    private final double artWidth;
 
     public DeckTile(final Deck deck, final double width) {
         this.deck = deck;
+        this.artWidth = width;
         getStyleClass().add("deck-tile");
         setSpacing(8);
         setAlignment(Pos.TOP_CENTER);
@@ -152,9 +156,75 @@ public final class DeckTile extends VBox {
         if (mover != null) {
             mover.setVisible(isHover() || selected);
         }
+        if (renamer != null) {
+            renamer.setVisible(isHover() || selected);
+        }
+    }
+
+    private Button renamer;
+
+    /**
+     * Pone "Mas..." DEBAJO DE LA PAPELERA, en la columna de la derecha: abre
+     * el menu con Renombrar, Duplicar y Notas (Discord, 21 y 22-11-2026). Un
+     * boton y no tres: encima de una carta, cuatro palabras se comian el arte,
+     * y en una baldosa estrecha (Steam Deck) se pisaban. Borrar se queda
+     * aparte, arriba: lo que no se deshace no va en el mismo menu que lo que si
+     * (principio 6b). Le pasa el propio boton a quien lo llama, que es donde se
+     * ancla el menu. Se ve cuando se ve la papelera. Llamar DESPUES de
+     * {@link #setOnDelete}.
+     */
+    public void setOnMore(final java.util.function.Consumer<javafx.scene.Node> onMore) {
+        if (onMore == null || !(getChildren().get(0) instanceof StackPane box)) {
+            return;
+        }
+        renamer = new Button(NeoText.get("deck.tileMore"));
+        renamer.getStyleClass().addAll("deck-tile-bin", "deck-tile-rename");
+        renamer.setId("deck-tile-more");
+        renamer.setFocusTraversable(false);
+        renamer.setVisible(false);
+        renamer.setMinSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
+        renamer.setOnAction(e -> onMore.accept(renamer));
+        renamer.addEventHandler(javafx.scene.input.MouseEvent.MOUSE_CLICKED,
+                javafx.event.Event::consume);
+
+        // La papelera y esto, en una columna arriba a la derecha. La columna no
+        // se queda con los clics de lo que tiene debajo (la carta).
+        final javafx.scene.layout.VBox column = new javafx.scene.layout.VBox(4);
+        column.setAlignment(Pos.TOP_RIGHT);
+        column.setPickOnBounds(false);
+        column.setMaxSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
+        if (bin != null) {
+            box.getChildren().remove(bin);
+            column.getChildren().add(bin);
+        }
+        column.getChildren().add(renamer);
+        StackPane.setAlignment(column, Pos.TOP_RIGHT);
+        StackPane.setMargin(column, new Insets(6));
+        box.getChildren().add(column);
+
+        if (bin == null && mover == null) {
+            hoverProperty().addListener((o, was, now) -> updateBin());
+        }
     }
 
     private Button mover;
+
+    /**
+     * Las notas del mazo ({@code forge.neo.deck.DeckNotes}), al pasar el raton
+     * por la baldosa, en un globo: se leen sin abrir nada. Vacio, sin globo.
+     */
+    public void setNotes(final String notes) {
+        if (notes == null || notes.isBlank()) {
+            return;
+        }
+        final javafx.scene.control.Tooltip tip = new javafx.scene.control.Tooltip(
+                NeoText.get("deck.notes") + "\n" + notes);
+        tip.setWrapText(true);
+        tip.setMaxWidth(UiScale.px(420));
+        tip.setShowDelay(javafx.util.Duration.millis(400));
+        tip.setShowDuration(javafx.util.Duration.INDEFINITE);
+        javafx.scene.control.Tooltip.install(this, tip);
+    }
 
     /**
      * Pone "Mover" en la esquina de enfrente de la papelera: llevar el mazo a
@@ -183,6 +253,39 @@ public final class DeckTile extends VBox {
         if (bin == null) {
             hoverProperty().addListener((o, was, now) -> updateBin());
         }
+    }
+
+    /**
+     * EL BRACKET, en una pastilla ARRIBA a la izquierda, sobre el arte y
+     * justo debajo de la barra del nombre ({@code forge.neo.deck.DeckBracket};
+     * Discord, 19-11-2026). Rellena si lo has puesto tu, solo el borde si es
+     * el calculado. Arriba y no abajo: a 1080p la primera fila de mazos solo
+     * ensenya la mitad de arriba de la carta hasta que se baja. Por debajo de
+     * "Mover" (arriba del todo, solo al pasar o elegido) para no pisarlo; y
+     * fuera de las lineas de texto, que ya parten en dos. Al clicarla,
+     * {@code onClick} con la propia pastilla (donde se ancla el menu); el clic
+     * no llega a la carta.
+     */
+    public void setBracket(final int bracket, final boolean marked,
+                           final java.util.function.Consumer<javafx.scene.Node> onClick) {
+        if (!(getChildren().get(0) instanceof StackPane box)) {
+            return;
+        }
+        final Button pill = new Button(NeoText.get("bracket.badge", bracket));
+        pill.getStyleClass().add("deck-tile-bracket");
+        if (marked) {
+            pill.getStyleClass().add("deck-tile-bracket-marked");
+        }
+        pill.setId("deck-tile-bracket");
+        pill.setFocusTraversable(false);
+        pill.setMinSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
+        pill.setTooltip(new javafx.scene.control.Tooltip(
+                NeoText.get("bracket.title") + " " + bracket + " · " + forge.neo.deck.DeckBracket.name(bracket)));
+        pill.setOnAction(e -> onClick.accept(pill));
+        pill.addEventHandler(javafx.scene.input.MouseEvent.MOUSE_CLICKED, javafx.event.Event::consume);
+        StackPane.setAlignment(pill, Pos.TOP_LEFT);
+        StackPane.setMargin(pill, new Insets(artWidth * 0.16 + 6, 0, 0, 8));
+        box.getChildren().add(pill);
     }
 
     /** Si el mazo lleva comandante de verdad, no una portada de repuesto. */

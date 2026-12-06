@@ -52,6 +52,10 @@ public class MainMenu extends BorderPane {
          * combates y el editor de mazos de NeoForge. Se abre en su propio
          * proceso; ver {@code forge.neo.adventure.AdventureLauncher}.
          */
+        /** Rogue Commander. */
+        default void rogue() {
+        }
+
         default void adventure() {
         }
 
@@ -221,6 +225,14 @@ public class MainMenu extends BorderPane {
                 javafx.application.Platform.runLater(actions::adventure);
             }
         }
+
+        // ROGUE COMMANDER (el modo de Forge, #12841), detras de la Aventura: es
+        // de Forge y esta en pruebas (lo dice la casilla). Al principio solo en
+        // Windows (24-11-2026); desde el 25-11-2026 tambien en Mac y Linux, por
+        // peticion del autor: es JavaFX en el mismo proceso, sin nada del sistema
+        // (no es como la Aventura). Lo prueban los probar.sh de GitHub.
+        tile("rogue", modeCard(ModeArt.Mode.ROGUE, NeoText.get("menu.rogue"),
+                NeoText.get("menu.rogue.desc"), NeoText.get("menu.rogue.note"), true, actions::rogue));
 
         // "Otros formatos": Modern, Pioneer, Pauper... Responden la MISMA
         // pregunta que las casillas de arriba ("elige un mazo y juega"), asi

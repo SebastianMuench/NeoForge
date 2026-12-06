@@ -229,7 +229,8 @@ public class SettingsPanel extends VBox {
         // asi que se pregunta en vez de subirlo para todos. El tope (150 %) es
         // a proposito: mas alla el hover se come al clic derecho, y entonces
         // son dos gestos para lo mismo.
-        final int[] hoverPcts = {100, 108, 120, 135, 150};
+        // 175 y 200 desde GitHub #2 (28-11-2026), para pantallas muy anchas.
+        final int[] hoverPcts = {100, 108, 120, 135, 150, 175, 200};
         final String[] hoverLabels = new String[hoverPcts.length];
         for (int i = 0; i < hoverPcts.length; i++) {
             hoverLabels[i] = hoverPcts[i] == 100
@@ -240,6 +241,34 @@ public class SettingsPanel extends VBox {
                 hoverNow == 100 ? NeoText.get("settings.hoverZoom.off") : hoverNow + "%",
                 v -> applyHoverZoom(getScene() == null ? null : getScene().getRoot(),
                         v.endsWith("%") ? Integer.parseInt(v.replace("%", "")) : 100)));
+
+        // --- el tamanyo de la mano (GitHub #2, 28-11-2026) ---
+        final int[] handPcts = {100, 125, 150, 175, 200};
+        final String[] handLabels = new String[handPcts.length];
+        for (int i = 0; i < handPcts.length; i++) {
+            handLabels[i] = handPcts[i] + "%";
+        }
+        getChildren().add(choiceRow(NeoText.get("settings.handScale"), handLabels,
+                (int) Math.round(NeoSettings.handScale() * 100) + "%",
+                v -> {
+                    NeoSettings.setInt(NeoSettings.HAND_SCALE, Integer.parseInt(v.replace("%", "")));
+                    NeoSettings.save();
+                    // Con la partida detras: que se note ya, no en el siguiente aviso.
+                    if (getScene() != null && getScene().getRoot() != null) {
+                        HandFan.rescaleAllIn(getScene().getRoot());
+                    }
+                }));
+
+        // --- el coste en grande en la mano (GitHub #3, 28-11-2026) ---
+        getChildren().add(toggleRow(NeoText.get("settings.handCost"),
+                NeoSettings.handCost(),
+                on -> {
+                    NeoSettings.setBool(NeoSettings.HAND_COST, on);
+                    NeoSettings.save();
+                    if (getScene() != null && getScene().getRoot() != null) {
+                        TableScreen.reorderHandsIn(getScene().getRoot());
+                    }
+                }));
 
         // --- la mano en abanico ---
         //
@@ -748,6 +777,20 @@ public class SettingsPanel extends VBox {
         smartRow.setVisible(autoPassNow);
         smartRow.setManaged(autoPassNow);
 
+        // --- pasar tras lanzar, como Arena (Discord, 29-11-2026) ---
+        // Tambien es parte del pase: con el apagado no hace nada y se esconde.
+        final Region afterCastRow = toggleRow(NeoText.get("settings.passAfterCast"),
+                NeoSettings.getBool(NeoSettings.PASS_AFTER_CAST, false), on -> {
+                    NeoSettings.setBool(NeoSettings.PASS_AFTER_CAST, on);
+                    NeoSettings.save();
+                });
+        final Label afterCastNote = new Label(NeoText.get("settings.passAfterCast.note"));
+        afterCastNote.getStyleClass().add("settings-note");
+        afterCastNote.setWrapText(true);
+        final javafx.scene.layout.VBox afterCast = new javafx.scene.layout.VBox(afterCastRow, afterCastNote);
+        afterCast.setVisible(autoPassNow);
+        afterCast.setManaged(autoPassNow);
+
         // --- pasar la prioridad sola ---
         //
         // Pedido en r/forgeMTG: "let me do it myself". Encendido es lo de
@@ -762,9 +805,12 @@ public class SettingsPanel extends VBox {
                     smartRow.setManaged(on);
                     smartLevelRow.setVisible(on && smartState[0]);
                     smartLevelRow.setManaged(on && smartState[0]);
+                    afterCast.setVisible(on);
+                    afterCast.setManaged(on);
                 }));
         getChildren().add(smartRow);
         getChildren().add(smartLevelRow);
+        getChildren().add(afterCast);
 
         // --- cuanto se recuerda lo marcado en el stack ---
         // "Pasar esta habilidad" y "siempre si / no" se olvidaban al acabar la
@@ -1291,6 +1337,17 @@ public class SettingsPanel extends VBox {
         }
         getChildren().add(colorRow);
 
+        // --- el color de las flechas de combate (Discord, 25-11-2026) ---
+        getChildren().add(arrowColorRow(true));
+        getChildren().add(arrowColorRow(false));
+        final Label arrowNote = new Label(NeoText.get("settings.arrowColor.tip") + " "
+                + NeoText.get("settings.arrowColor.hover"));
+        arrowNote.getStyleClass().add("settings-note");
+        arrowNote.setWrapText(true);
+        arrowNote.setMaxWidth(UiScale.px(560));
+        arrowNote.setMinHeight(Region.USE_PREF_SIZE);
+        getChildren().add(arrowNote);
+
         final Label bigNote = new Label(NeoText.get("settings.bigHoverCard.note"));
         bigNote.getStyleClass().add("settings-note");
         bigNote.setWrapText(true);
@@ -1337,6 +1394,27 @@ public class SettingsPanel extends VBox {
         // --- las cartas prohibidas de cada formato (Discord, 26-10-2026) ---
         getChildren().add(section(NeoText.get("banlist.section")));
         getChildren().add(new BanListEditor());
+        // --- las cartas custom en los mazos (Discord, 25-11-2026: "it says
+        // 'enable custom cards in forge preferences to use this deck'... I
+        // couldn't find the option") ---
+        //
+        // Es la preferencia de Forge (ALLOW_CUSTOM_CARDS_IN_DECKS_CONFORMANCE),
+        // la misma casilla que sus dos GUIs. El motor la lee UNA vez al
+        // arrancar (StaticData no tiene setter): vale al volver a abrir.
+        getChildren().add(toggleRow(NeoText.get("settings.customCards"),
+                forge.model.FModel.getPreferences().getPrefBoolean(
+                        forge.localinstance.properties.ForgePreferences.FPref.ALLOW_CUSTOM_CARDS_IN_DECKS_CONFORMANCE),
+                on -> {
+                    forge.model.FModel.getPreferences().setPref(
+                            forge.localinstance.properties.ForgePreferences.FPref.ALLOW_CUSTOM_CARDS_IN_DECKS_CONFORMANCE, on);
+                    forge.model.FModel.getPreferences().save();
+                }));
+        final Label customNote = new Label(NeoText.get("settings.customCards.note"));
+        customNote.getStyleClass().add("settings-note");
+        customNote.setWrapText(true);
+        customNote.setMaxWidth(UiScale.px(560));
+        customNote.setMinHeight(Region.USE_PREF_SIZE);
+        getChildren().add(customNote);
         getChildren().add(section(NeoText.get("settings.modesSection")));
 
         // --- vender solas las repetidas (aventura) ---
@@ -1349,6 +1427,17 @@ public class SettingsPanel extends VBox {
                 NeoSettings.getBool(forge.neo.quest.NeoQuestRewards.AUTO_SELL, true),
                 on -> {
                     NeoSettings.setBool(forge.neo.quest.NeoQuestRewards.AUTO_SELL, on);
+                    NeoSettings.save();
+                }));
+
+        // --- el sobre de consolacion al perder, en cualquier dificultad (Quest) ---
+        //
+        // Forge solo lo da en Facil; apagado de fabrica para que todo siga como
+        // en Forge. Ver NeoQuestPrize.isDue.
+        getChildren().add(toggleRow(NeoText.get("settings.lossBooster"),
+                NeoSettings.getBool(forge.neo.quest.NeoQuestPrize.LOSS_ANY_DIFFICULTY, false),
+                on -> {
+                    NeoSettings.setBool(forge.neo.quest.NeoQuestPrize.LOSS_ANY_DIFFICULTY, on);
                     NeoSettings.save();
                 }));
 
@@ -2630,6 +2719,52 @@ public class SettingsPanel extends VBox {
     private static String qualityNote(final forge.neo.card.ImageQuality q) {
         return NeoText.get("settings.art.quality.note." + q.scryfall) + " "
                 + NeoText.get("settings.art.quality.applies");
+    }
+
+    /**
+     * El color de una clase de flecha de combate (ataque o bloqueo): el de
+     * fabrica, los de la lista y "Personalizado" con su selector, como el
+     * color de lo que puedes jugar. La mesa lo lee al pintar: vale al momento.
+     */
+    private static HBox arrowColorRow(final boolean attack) {
+        final String[] keys = NeoSettings.ARROW_COLOR_KEYS;
+        final String[] labels = new String[keys.length + 1];
+        for (int i = 0; i < keys.length; i++) {
+            labels[i] = NeoText.get(i <= 1 ? "settings.arrowColor." + keys[i] : "settings.actionableColor." + keys[i]);
+        }
+        labels[NeoSettings.ARROW_CUSTOM_INDEX] = NeoText.get("settings.actionableColor.custom");
+        final String key = attack ? NeoSettings.ATTACK_ARROW_COLOR : NeoSettings.BLOCK_ARROW_COLOR;
+        final HBox row = choiceRow(NeoText.get(attack ? "settings.attackArrowColor" : "settings.blockArrowColor"),
+                labels, labels[NeoSettings.arrowColorIndex(attack)], v -> {
+                    for (int i = 0; i < labels.length; i++) {
+                        if (labels[i].equals(v)) {
+                            NeoSettings.setInt(key, i);
+                        }
+                    }
+                    NeoSettings.save();
+                });
+        final javafx.scene.control.ColorPicker picker = new javafx.scene.control.ColorPicker(
+                javafx.scene.paint.Color.web(NeoSettings.arrowCustom(attack)));
+        picker.getStyleClass().add("settings-color");
+        for (final javafx.scene.Node n : row.getChildren()) {
+            if (n instanceof javafx.scene.layout.FlowPane buttons) {
+                buttons.getChildren().add(picker);
+                picker.setOnAction(e -> {
+                    final javafx.scene.paint.Color c = picker.getValue();
+                    NeoSettings.setArrowCustom(attack, String.format(java.util.Locale.ROOT, "#%02X%02X%02X",
+                            Math.round(c.getRed() * 255), Math.round(c.getGreen() * 255),
+                            Math.round(c.getBlue() * 255)));
+                    NeoSettings.save();
+                    for (final javafx.scene.Node b : buttons.getChildren()) {
+                        if (b instanceof Button button) {
+                            button.pseudoClassStateChanged(SELECTED,
+                                    labels[NeoSettings.ARROW_CUSTOM_INDEX].equals(button.getText()));
+                        }
+                    }
+                });
+            }
+        }
+        return row;
     }
 
     private static HBox choiceRow(final String caption, final String[] values,

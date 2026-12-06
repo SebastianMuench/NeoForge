@@ -53,6 +53,14 @@ public class LookScreen extends BorderPane {
     /** Se avisa al salir por si hay que repintar la mesa (el tapete). */
     private final Runnable onChanged;
 
+    /** La pestanya de los rivales (ver {@code NeoApp.showLookTab}). */
+    public static final int TAB_RIVALS = 1;
+
+    /** Abre una pestanya concreta. */
+    public void selectTab(final int index) {
+        select(Math.min(Math.max(0, index), tabButtons.size() - 1));
+    }
+
     public LookScreen(final Runnable onBack, final Runnable onChanged) {
         this.onBack = onBack;
         this.onChanged = onChanged;
@@ -667,7 +675,12 @@ public class LookScreen extends BorderPane {
     // ---------------------------------------------------------------
 
     private void buildPlaymats() {
-        content.getChildren().add(picker(NeoLook.playmats(), NeoLook.PLAYMAT, 150, false,
+        final Label hide = new Label(NeoText.get("look.hide.hint"));
+        hide.getStyleClass().add("home-subtitle");
+        hide.setWrapText(true);
+        hide.setMaxWidth(UiScale.px(680));
+        hide.setMinHeight(Region.USE_PREF_SIZE);
+        content.getChildren().addAll(hide, picker(NeoLook.playmats(), NeoLook.PLAYMAT, 150, false,
                 NeoLook.playmatsDir(), NeoText.get("look.playmat.size")));
     }
 
@@ -691,7 +704,12 @@ public class LookScreen extends BorderPane {
         hint.setWrapText(true);
         hint.setMaxWidth(UiScale.px(680));
         hint.setMinHeight(Region.USE_PREF_SIZE);
-        content.getChildren().addAll(hint,
+        final Label hide = new Label(NeoText.get("look.hide.hint"));
+        hide.getStyleClass().add("home-subtitle");
+        hide.setWrapText(true);
+        hide.setMaxWidth(UiScale.px(680));
+        hide.setMinHeight(Region.USE_PREF_SIZE);
+        content.getChildren().addAll(hint, hide,
                 picker(NeoLook.sleeves(), NeoLook.SLEEVE, 100, false,
                         NeoLook.sleevesDir(), NeoText.get("look.sleeve.size")));
     }
@@ -833,12 +851,29 @@ public class LookScreen extends BorderPane {
             }
         }
 
+        // Una funda o un tapete de Forge OCULTO (Discord, 28-11-2026): atenuado y
+        // con su marca; no sale en "Al azar". Otro clic derecho lo devuelve.
+        final boolean hideable = (NeoLook.SLEEVE.equals(key) || NeoLook.PLAYMAT.equals(key))
+                && NeoLook.canHide(item);
+        if (hideable && NeoLook.isHidden(key, item)) {
+            face.setOpacity(0.4);
+            final Label hidden = new Label(NeoText.get("look.hidden"));
+            hidden.getStyleClass().add("look-hidden-badge");
+            hidden.setMouseTransparent(true);
+            StackPane.setAlignment(hidden, Pos.BOTTOM_CENTER);
+            face.getChildren().add(hidden);
+        }
+
         face.setCursor(javafx.scene.Cursor.HAND);
         face.setOnMouseClicked(e -> {
             if (e.getButton() == javafx.scene.input.MouseButton.SECONDARY) {
-                // Click derecho sobre algo tuyo: borrarlo. Sobre algo de Forge
-                // no hace nada, que no es tuyo para borrarlo.
+                // Click derecho sobre algo tuyo: borrarlo. Sobre una funda o un
+                // tapete de Forge, que no se puede borrar: ocultarlo o volver a
+                // ensenyarlo.
                 if (item.isImported() && NeoLook.delete(item)) {
+                    select(lastTab);
+                } else if (hideable) {
+                    NeoLook.setHidden(key, item, !NeoLook.isHidden(key, item));
                     select(lastTab);
                 }
                 return;
